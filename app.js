@@ -1,0 +1,389 @@
+"use strict";
+
+// >>> COLLEZ ICI l'URL de déploiement Apps Script (elle se termine par /exec)
+const API_URL = "https://script.google.com/macros/s/AKfycbwd8wqfWUrZp-gWcjrpZsI6YNZQeQarBB3mUUbH_UYfbkh8TTU4bVa8QG_Hf3mO5E9I/exec";
+
+const ROOT = document.getElementById("app");
+const S = {
+    token: sessionStorage.getItem("gs_token") || "",
+    user: lireJson(sessionStorage.getItem("gs_user")),
+    flash: null,
+    renderId: 0
+};
+
+function lireJson(s) { try { return JSON.parse(s); } catch (e) { return null; } }
+
+/** Échappe tout texte venant du serveur avant de l'insérer dans le HTML (anti-XSS). */
+function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+}
+
+function flash(msg, type) { S.flash = { msg: msg, type: type || "success" }; }
+
+function viderSession() {
+    S.token = ""; S.user = null;
+    sessionStorage.removeItem("gs_token");
+    sessionStorage.removeItem("gs_user");
+}
+
+// ---------------------------------------------------------------------
+// Appel du serveur Apps Script (text/plain : évite la requête CORS préalable)
+// ---------------------------------------------------------------------
+async function api(action, params) {
+    if (!API_URL) throw new Error("API_URL n'est pas configurée dans app.js (voir le README).");
+    let res, json;
+    try {
+        res = await fetch(API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ action: action, token: S.token, params: params || {} })
+        });
+    } catch (e) {
+        throw new Error("Connexion impossible au serveur. Vérifiez votre réseau.");
+    }
+    try { json = await res.json(); } catch (e) { throw new Error("Réponse invalide du serveur."); }
+    if (!json.ok) {
+        if (json.error === "AUTH") {
+            viderSession();
+            flash("Session expirée, reconnectez-vous.", "error");
+            location.hash = "#/login";
+            throw new Error("Session expirée, reconnectez-vous.");
+        }
+        throw new Error(json.error || "Erreur inconnue.");
+    }
+    return json.data;
+}
+
+// ---------------------------------------------------------------------
+// Routage et rendu
+// ---------------------------------------------------------------------
+function route() {
+    const h = location.hash || "#/";
+    const morceaux = h.slice(1).split("?");
+    return { path: morceaux[0] || "/", q: new URLSearchParams(morceaux[1] || "") };
+}
+
+async function render() {
+    const id = ++S.renderId;
+    const r = route();
+    if (!S.token) {
+        if (r.path !== "/login") { location.hash = "#/login"; return; }
+        return afficher(id, pageLogin());
+    }
+    if (r.path === "/login") { location.hash = "#/"; return; }
+    try {
+        const role = S.user.role;
+        let html;
+        if (r.path === "/compte") html = pageCompte();
+        else if (r.path === "/classes" && role === "ADMIN") html = await pageClasses();
+        else if (r.path === "/eleves" && role === "ADMIN") html = await pageEleves();
+        else if (role === "ELEVE") html = await pageEleve(r.q);
+        else html = await pageDashboard(r.q);
+        afficher(id, html);
+    } catch (e) {
+        afficher(id, '<div class="card"><p class="err">' + esc(e.message) + "</p></div>");
+    }
+}
+
+function afficher(id, html) {
+    if (id !== S.renderId) return;   // une page plus récente a été demandée
+    ROOT.innerHTML = layout(html);
+}
+
+function layout(contenu) {
+    const f = S.flash; S.flash = null;
+    let nav = "";
+    if (S.token && S.user) {
+        const role = S.user.role;
+        const marque = role === "ADMIN" ? '<a class="brand admin" href="#/">(L.P.M.C.T)</a>'
+            : role === "ENSEIGNANT" ? '<a class="brand ens" href="#/">ESPACE ENSEIGNANT</a>'
+            : '<a class="brand eleve" href="#/">ESPACE ÉLÈVE</a>';
+        const liens = [];
+        if (role !== "ELEVE") liens.push('<a href="#/">Classements &amp; Notes</a>');
+        if (role === "ADMIN") {
+            liens.push('<a href="#/classes">Structure, Profs &amp; Sessions</a>');
+            liens.push('<a href="#/eleves">👥 Gérer Élèves</a>');
+        }
+        nav = '<nav class="nav"><div class="nav-in">' + marque + '<div class="nav-links">' + liens.join("") +
+            '<a class="user" href="#/compte">' + esc(S.user.username) + "</a>" +
+            '<button type="button" class="linklike" data-click="logout">Déconnexion</button></div></div></nav>';
+    }
+    const bandeau = f ? '<div class="flash ' + esc(f.type) + ' no-print">' + esc(f.msg) + "</div>" : "";
+    return nav + '<div class="wrap">' + bandeau + contenu + "</div>";
+}
+
+// ---------------------------------------------------------------------
+// Petits composants
+// ---------------------------------------------------------------------
+function badgeMoy(m) {
+    if (m == null) return '<span class="badge muted">Pas de note</span>';
+    return '<span class="badge ' + (m >= 10 ? "ok" : "ko") + '">' + esc(m) + " / 20</span>";
+}
+function badgeNote(n) {
+    if (n == null) return '<span class="doux">—</span>';
+    return '<span class="badge ' + (n >= 10 ? "ok" : "ko") + '">' + esc(n) + "</span>";
+}
+function options(liste, valeur, libelle, choisie) {
+    return liste.map(function (x) {
+        return '<option value="' + esc(x[valeur]) + '"' + (x[valeur] === choisie ? " selected" : "") + ">" + esc(libelle(x)) + "</option>";
+    }).join("");
+}
+
+// ---------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------
+function pageLogin() {
+    const alerte = API_URL ? "" : '<div class="flash error">Configurez API_URL dans app.js (voir le README).</div>';
+    return alerte + '<div class="card narrow"><h2>🔐 Connexion au système</h2>' +
+        '<form data-act="login" class="stack">' +
+        '<div><label>Identifiant</label><input name="username" required autocomplete="username"></div>' +
+        '<div><label>Mot de passe</label><input type="password" name="password" required autocomplete="current-password"></div>' +
+        '<button class="btn primary" type="submit" style="width:100%">Se connecter</button></form></div>';
+}
+
+function pageCompte() {
+    return '<div class="card narrow"><h2>🔑 Mon compte — ' + esc(S.user.username) + "</h2>" +
+        '<form data-act="changePassword" data-reset class="stack">' +
+        '<div><label>Mot de passe actuel</label><input type="password" name="ancien" required autocomplete="current-password"></div>' +
+        '<div><label>Nouveau mot de passe (8 caractères min.)</label><input type="password" name="nouveau" required minlength="8" autocomplete="new-password"></div>' +
+        '<button class="btn primary" type="submit" style="width:100%">Changer le mot de passe</button></form></div>';
+}
+
+async function pageDashboard(q) {
+    const d = await api("dashboard", { sessionId: q.get("s"), classeId: q.get("c") });
+    const admin = S.user.role === "ADMIN";
+    const suffixeClasse = d.classeId ? "&c=" + d.classeId : "";
+
+    let onglets = "";
+    if (admin) {
+        onglets = '<div class="card no-print"><div class="row between"><p class="eyebrow">' + esc(d.titre) + "</p>" +
+            '<form data-act="setTitre" class="row"><input name="titre" value="' + esc(d.titre) + '" required maxlength="150" style="width:260px">' +
+            '<button class="btn blue small" type="submit">📝 Enregistrer</button></form></div><div class="tabs">' +
+            d.sessions.map(function (s) {
+                return '<a class="tab' + (s.id === d.sessionId ? " active" : "") + '" href="#/?s=' + s.id + suffixeClasse + '">📂 ' + esc(s.nom) +
+                    (s.statut === "ACTIVE" ? ' <span class="pill">ACTUEL</span>' : "") + "</a>";
+            }).join("") + "</div></div>";
+    }
+
+    const bandeau = '<div class="periode"><div><p class="eyebrow">Période observée</p><h2>🔍 ' + esc(d.sessionNom) + "</h2></div>" +
+        (d.historique ? '<span class="badge" style="background:#f59e0b;color:#1c1917">📄 CONSULTATION HISTORIQUE (ARCHIVE)</span>'
+            : '<span class="badge" style="background:#10b981;color:#fff">✍️ SESSION EN COURS DE SAISIE</span>') + "</div>";
+
+    const stats = '<div class="grid3"><div class="card stat"><div class="lib">Nombre de classes</div><div class="val">' + esc(d.stats.classes) + "</div></div>" +
+        '<div class="card stat"><div class="lib">Élèves de la session</div><div class="val">' + esc(d.stats.eleves) + "</div></div>" +
+        '<div class="card stat"><div class="lib">Taux de réussite (classe choisie)</div><div class="val ok">' +
+        (d.stats.taux == null ? "—" : esc(d.stats.taux) + "%") + "</div></div></div>";
+
+    const choix = '<div class="card"><h2>Sélectionner la classe à observer</h2><form data-nav="dash" data-s="' + esc(d.sessionId) + '" class="row">' +
+        '<select name="c" style="min-width:260px"><option value="">-- Choisir la classe --</option>' +
+        options(d.classes, "id", function (c) { return c.nom + " (" + c.niveau + ")"; }, d.classeId) +
+        '</select><button class="btn primary" type="submit">Afficher</button></form></div>';
+
+    let detail = "";
+    if (d.classeId) {
+        const lignesRang = d.classement.length ? d.classement.map(function (l) {
+            return "<tr><td class='rang'>" + (l.rang == null ? "—" : l.rang + (l.rang === 1 ? "er" : "e")) + "</td><td><b>🎓 " + esc(l.nom) +
+                "</b></td><td class='c'>" + badgeMoy(l.moy) + "</td></tr>";
+        }).join("") : '<tr><td colspan="3" class="vide">Aucun élève dans cette classe pour cette session.</td></tr>';
+        detail += '<div class="card"><h2>📋 Rang et moyennes</h2><div class="table-wrap"><table><thead><tr><th>Rang</th><th>Nom &amp; Prénom</th><th class="c">Moyenne période</th></tr></thead><tbody>' +
+            lignesRang + "</tbody></table></div></div>";
+
+        let corps;
+        if (d.notes.length) {
+            corps = '<div class="table-wrap"><table><thead><tr><th>Élève</th><th>Matière</th><th class="c">Note enregistrée</th><th class="r">Modifier la note</th></tr></thead><tbody>' +
+                d.notes.map(function (n) {
+                    const saisie = d.peutModifier
+                        ? '<form data-act="setNote" class="inline"><input type="hidden" name="id" value="' + n.id + '">' +
+                          '<input type="number" name="valeur" step="0.01" min="0" max="20" value="' + (n.note == null ? "" : esc(n.note)) + '">' +
+                          '<button class="btn green small" type="submit">Enregistrer</button></form>'
+                        : '<span class="doux">🔒 Archive</span>';
+                    return "<tr><td><b>" + esc(n.eleve) + "</b></td><td>" + esc(n.matiere) + ' <span class="doux">(Coef ' + esc(n.coef) + ")</span></td><td class='c'>" +
+                        badgeNote(n.note) + "</td><td class='r'>" + saisie + "</td></tr>";
+                }).join("") + "</tbody></table></div>";
+        } else {
+            corps = '<div class="vide">Aucune donnée d\'évaluation pour cette classe dans cet onglet.</div>';
+        }
+        detail += '<div class="card"><h2>🎯 Cahier de notes — laisser vide = non saisie</h2>' + corps + "</div>";
+    }
+    return onglets + bandeau + stats + choix + detail;
+}
+
+async function pageEleve(q) {
+    const d = await api("espaceEleve", { sessionId: q.get("s") });
+    const selecteur = d.sessions.length > 1
+        ? '<form data-nav="eleve" class="row"><select name="s">' + options(d.sessions, "id", function (s) { return s.nom; }, d.sessionId) +
+          '</select><button class="btn primary small" type="submit">Afficher</button></form>' : "";
+    const lignes = d.notes.length ? d.notes.map(function (n) {
+        return "<tr><td><b>" + esc(n.matiere) + "</b></td><td class='c'>" + esc(n.coef) + "</td><td class='c'>" + badgeNote(n.note) +
+            "</td><td class='r'>" + esc(n.date || "-") + "</td></tr>";
+    }).join("") : '<tr><td colspan="4" class="vide">Aucune note enregistrée pour le moment.</td></tr>';
+    return '<div class="card"><div class="row between" style="margin-bottom:14px"><div><h2 style="border:0;padding:0;margin:0">🎓 ' + esc(d.nom) +
+        ' — Mes notes</h2><p class="doux">Consultation sécurisée de vos résultats académiques.</p></div>' + selecteur + "</div>" +
+        '<div class="table-wrap"><table><thead><tr><th>Matière</th><th class="c">Coefficient</th><th class="c">Note / 20</th><th class="r">Date de saisie</th></tr></thead><tbody>' +
+        lignes + '</tbody></table></div><p class="moyenne">Moyenne pondérée : ' + badgeMoy(d.moyenne) + "</p></div>";
+}
+
+async function pageClasses() {
+    const d = await api("adminData");
+    const sessions = d.sessions.map(function (s) {
+        const actions = s.statut === "ACTIVE" ? "" :
+            '<form data-act="reactivateSession" class="inline"><input type="hidden" name="id" value="' + s.id + '"><button class="btn small" type="submit">♻️ Réactiver</button></form> ' +
+            '<form data-act="delSession" data-confirm="ATTENTION : toutes les notes de cet onglet seront supprimées définitivement. Continuer ?" class="inline"><input type="hidden" name="id" value="' + s.id + '"><button class="btn red small" type="submit">🗑️ Supprimer</button></form>';
+        return "<tr><td>" + (s.statut === "ACTIVE" ? '<span class="badge ok">ACTIF ✍️</span>' : '<span class="badge muted">ARCHIVE 🔒</span>') + "</td>" +
+            '<td><form data-act="renameSession" class="row"><input type="hidden" name="id" value="' + s.id + '"><input name="nom" value="' + esc(s.nom) + '" required maxlength="60" style="width:190px"><button class="btn primary small" type="submit">💾 Renommer</button></form></td>' +
+            "<td class='r'>" + actions + "</td></tr>";
+    }).join("");
+
+    const classes = d.classes.map(function (c) {
+        return '<div class="item row between"><b>' + esc(c.nom) + " (" + esc(c.niveau) + ")</b>" +
+            '<form data-act="delClasse" data-confirm="Supprimer cette classe supprimera aussi ses inscriptions, cours et notes. Continuer ?"><input type="hidden" name="id" value="' + c.id +
+            '"><button class="btn red small" type="submit">Supprimer</button></form></div>';
+    }).join("") || '<p class="doux">Aucune classe.</p>';
+
+    const cours = d.cours.map(function (c) {
+        return '<div class="item"><form data-act="updCours" class="row"><input type="hidden" name="id" value="' + c.id + '">' +
+            '<div class="grow doux"><b>' + esc(c.classe) + "</b><br>Prof : " + esc(c.prof) + "</div>" +
+            '<input name="matiere" value="' + esc(c.matiere) + '" required maxlength="100" style="width:150px">' +
+            '<input type="number" name="coef" value="' + esc(c.coef) + '" min="1" max="20" required style="width:70px" title="Coefficient">' +
+            '<button class="btn blue small" type="submit">💾</button></form>' +
+            '<form data-act="delCours" data-confirm="Supprimer ce cours et toutes ses notes ?" class="r"><input type="hidden" name="id" value="' + c.id +
+            '"><button class="btn red small" type="submit">Supprimer le cours</button></form></div>';
+    }).join("") || '<p class="doux">Aucun cours.</p>';
+
+    const profs = d.enseignants.map(function (e) {
+        return '<div class="item"><form data-act="updEns" class="stack"><input type="hidden" name="id" value="' + e.id + '">' +
+            '<div class="row"><input class="grow" name="nom" value="' + esc(e.nom) + '" required><input class="grow" name="prenom" value="' + esc(e.prenom) + '" required></div>' +
+            '<div class="row"><input class="grow" name="matiere" value="' + esc(e.matiere) + '" required><input class="grow" name="username" value="' + esc(e.username) + '" required></div>' +
+            '<input type="password" name="password" placeholder="Nouveau mot de passe (vide = inchangé)" autocomplete="new-password">' +
+            '<div class="r"><button class="btn blue small" type="submit">Mettre à jour</button></div></form>' +
+            '<form data-act="delEns" data-confirm="Supprimer cet enseignant ?"><input type="hidden" name="id" value="' + e.id +
+            '"><button class="btn red small" type="submit">Supprimer</button></form></div>';
+    }).join("") || '<p class="doux">Aucun enseignant.</p>';
+
+    return '<div class="card"><h2>📂 Onglets (mois / trimestres)</h2>' +
+        '<form data-act="newSession" data-reset class="row end item"><div class="grow"><label>➕ Créer un nouvel onglet</label><input name="nom" placeholder="Ex : Août 2026, Trimestre 2…" required maxlength="60" style="width:100%"></div>' +
+        '<button class="btn amber" type="submit">Initialiser (reconduit élèves &amp; comptes)</button></form>' +
+        '<div class="table-wrap"><table><thead><tr><th>Statut</th><th>Nom du dossier</th><th class="r">Actions</th></tr></thead><tbody>' + sessions + "</tbody></table></div></div>" +
+        '<div class="grid2"><div class="card"><h2>🏫 Gérer les classes</h2>' +
+        '<form data-act="addClasse" data-reset class="stack"><div><label>Nom de la classe</label><input name="nom" required maxlength="100" placeholder="Ex : Licence 3 Génie Civil"></div>' +
+        '<div><label>Niveau</label><input name="niveau" required maxlength="20" placeholder="Ex : L3"></div><button class="btn primary" type="submit" style="width:100%">Créer la classe</button></form>' +
+        "<h3>Classes existantes</h3>" + classes + "<h3>📚 Cours et coefficients</h3><div class='scroll'>" + cours + "</div></div>" +
+        '<div class="card"><h2>👨‍🏫 Gérer les professeurs &amp; cours</h2>' +
+        '<form data-act="addEns" data-reset class="stack"><div class="row"><input class="grow" name="nom" placeholder="Nom" required><input class="grow" name="prenom" placeholder="Prénom" required></div>' +
+        '<input name="matiere" placeholder="Matière principale" required><div class="row"><input class="grow" name="username" placeholder="Identifiant" required>' +
+        '<input class="grow" type="password" name="password" placeholder="Mot de passe (8 car. min.)" required minlength="8" autocomplete="new-password"></div>' +
+        '<button class="btn green" type="submit" style="width:100%">Enregistrer l\'enseignant</button></form>' +
+        "<h3>Professeurs actuels</h3><div class='scroll'>" + profs + "</div>" +
+        '<h3>Assigner un cours à une classe</h3><form data-act="addCours" data-reset class="stack">' +
+        '<select name="classe" required><option value="">-- Choisir la classe --</option>' + options(d.classes, "id", function (c) { return c.nom; }) + "</select>" +
+        '<select name="ens" required><option value="">-- Choisir l\'enseignant --</option>' + options(d.enseignants, "id", function (e) { return e.prenom + " " + e.nom + " (" + e.matiere + ")"; }) + "</select>" +
+        '<input name="matiere" placeholder="Intitulé du cours" required maxlength="100"><input type="number" name="coef" value="1" min="1" max="20" required>' +
+        '<button class="btn blue" type="submit" style="width:100%">Lier le cours</button></form></div></div>';
+}
+
+async function pageEleves() {
+    const d = await api("elevesList");
+    const lignes = d.eleves.map(function (e) {
+        return '<div class="item stack"><form data-act="updEleve" class="row"><input type="hidden" name="id" value="' + e.id + '">' +
+            '<input name="nom" value="' + esc(e.nom) + '" required maxlength="100" style="width:130px;text-transform:uppercase;font-weight:700">' +
+            '<input name="prenom" value="' + esc(e.prenom) + '" required maxlength="100" style="width:160px">' +
+            '<input name="naiss" value="' + esc(e.naiss) + '" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px">' +
+            '<select name="classe" required>' + options(d.classes, "id", function (c) { return c.nom; }, e.classe) + "</select>" +
+            '<button class="btn blue small" type="submit">💾 Modifier</button></form>' +
+            '<div class="row between end"><form data-act="setCompteEleve" class="row end grow"><input type="hidden" name="id" value="' + e.id + '">' +
+            '<div class="grow"><label>🔑 Identifiant</label><input name="username" value="' + esc(e.username) + '" required maxlength="50" placeholder="ex : jdupont" style="width:100%"></div>' +
+            '<div class="grow"><label>Mot de passe temporaire</label><input type="password" name="password" required minlength="8" placeholder="8 caractères min." autocomplete="new-password" style="width:100%"></div>' +
+            '<button class="btn green small" type="submit">Créer / modifier le compte</button></form>' +
+            '<form data-act="delEleve" data-confirm="Supprimer cet élève (toutes sessions, notes et compte) ?"><input type="hidden" name="id" value="' + e.id +
+            '"><button class="btn red small" type="submit">🗑️ Supprimer</button></form></div></div>';
+    }).join("") || '<p class="vide">Aucun élève dans la session active.</p>';
+
+    const triImpression = d.eleves.slice().sort(function (a, b) {
+        return a.classeNom.localeCompare(b.classeNom) || a.nom.localeCompare(b.nom) || a.prenom.localeCompare(b.prenom);
+    });
+    const impression = '<div class="print-only"><h1>LISTE DES ÉLÈVES - ' + esc(d.sessionNom.toUpperCase()) + "</h1><table><thead><tr><th>N°</th><th>Nom et prénom</th><th>Classe</th><th>Date de naissance</th></tr></thead><tbody>" +
+        triImpression.map(function (e, i) { return "<tr><td>" + (i + 1) + "</td><td>" + esc(e.nom + " " + e.prenom) + "</td><td>" + esc(e.classeNom) + "</td><td>" + esc(e.naiss || "-") + "</td></tr>"; }).join("") +
+        "</tbody></table></div>";
+
+    return '<div class="card no-print"><div class="row between" style="margin-bottom:14px"><h2 style="border:0;padding:0;margin:0">👥 Élèves — ' + esc(d.sessionNom) + "</h2>" +
+        '<button type="button" class="btn red small" data-click="print">🖨️ Imprimer / PDF</button></div>' +
+        '<form data-act="addEleve" data-reset class="row end item"><div><label>Nom</label><input name="nom" required maxlength="100" style="width:130px;text-transform:uppercase"></div>' +
+        '<div><label>Prénom</label><input name="prenom" required maxlength="100" style="width:150px"></div>' +
+        '<div><label>Date de naissance</label><input name="naiss" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px"></div>' +
+        '<div><label>Classe</label><select name="classe" required><option value="">-- Choisir --</option>' + options(d.classes, "id", function (c) { return c.nom; }) + "</select></div>" +
+        '<button class="btn amber" type="submit">➕ Inscrire l\'élève</button></form>' + lignes + "</div>" + impression;
+}
+
+// ---------------------------------------------------------------------
+// Événements (délégation) : formulaires, clics, saisie
+// ---------------------------------------------------------------------
+ROOT.addEventListener("submit", async function (ev) {
+    const f = ev.target;
+    if (!(f instanceof HTMLFormElement)) return;
+    ev.preventDefault();
+
+    if (f.dataset.nav) {                                   // navigation (liste déroulante)
+        const v = new FormData(f);
+        if (f.dataset.nav === "dash") {
+            const c = v.get("c");
+            location.hash = "#/?s=" + encodeURIComponent(f.dataset.s || "") + (c ? "&c=" + encodeURIComponent(c) : "");
+        } else {
+            location.hash = "#/?s=" + encodeURIComponent(v.get("s") || "");
+        }
+        return;
+    }
+
+    const act = f.dataset.act;
+    if (!act) return;
+    if (f.dataset.confirm && !confirm(f.dataset.confirm)) return;
+    const params = Object.fromEntries(new FormData(f));
+    const bouton = f.querySelector("button[type=submit]");
+    if (bouton) bouton.disabled = true;
+    try {
+        const res = await api(act, params);
+        if (act === "login") {
+            S.token = res.token;
+            S.user = { role: res.role, id: res.id, username: res.username };
+            sessionStorage.setItem("gs_token", S.token);
+            sessionStorage.setItem("gs_user", JSON.stringify(S.user));
+            flash("Connexion réussie.");
+            location.hash = "#/";
+        } else {
+            flash(res.msg || "Enregistré.");
+        }
+        if (f.hasAttribute("data-reset")) f.reset();
+    } catch (e) {
+        flash(e.message, "error");
+    }
+    render();
+});
+
+ROOT.addEventListener("click", async function (ev) {
+    const b = ev.target.closest("[data-click]");
+    if (!b) return;
+    if (b.dataset.click === "print") window.print();
+    if (b.dataset.click === "logout") {
+        try { await api("logout"); } catch (e) { /* on se déconnecte quand même */ }
+        viderSession();
+        flash("Vous avez été déconnecté.");
+        location.hash = "#/login";
+        render();
+    }
+});
+
+// Une saisie non enregistrée ne doit jamais être effacée par un rafraîchissement automatique.
+ROOT.addEventListener("input", function (ev) { ev.target.dataset.dirty = "1"; });
+
+// Rafraîchissement automatique toutes les 30 s sur les pages de consultation / saisie des notes.
+setInterval(function () {
+    if (!S.token || document.hidden) return;
+    const a = document.activeElement;
+    if (a && ["INPUT", "SELECT", "TEXTAREA"].indexOf(a.tagName) >= 0) return;
+    if (ROOT.querySelector("[data-dirty]")) return;
+    if (route().path === "/") render();
+}, 30000);
+
+window.addEventListener("hashchange", render);
+render();
