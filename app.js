@@ -1,7 +1,7 @@
 "use strict";
 
 // >>> COLLEZ ICI l'URL de déploiement Apps Script (elle se termine par /exec)
-const API_URL = "https://script.google.com/macros/s/AKfycbwd8wqfWUrZp-gWcjrpZsI6YNZQeQarBB3mUUbH_UYfbkh8TTU4bVa8QG_Hf3mO5E9I/exec";
+const API_URL = "";
 
 const ROOT = document.getElementById("app");
 const S = {
@@ -300,15 +300,22 @@ async function pageEleves() {
             '"><button class="btn red small" type="submit">🗑️ Supprimer</button></form></div></div>';
     }).join("") || '<p class="vide">Aucun élève dans la session active.</p>';
 
-    const triImpression = d.eleves.slice().sort(function (a, b) {
-        return a.classeNom.localeCompare(b.classeNom) || a.nom.localeCompare(b.nom) || a.prenom.localeCompare(b.prenom);
-    });
-    const impression = '<div class="print-only"><h1>LISTE DES ÉLÈVES - ' + esc(d.sessionNom.toUpperCase()) + "</h1><table><thead><tr><th>N°</th><th>Nom et prénom</th><th>Classe</th><th>Date de naissance</th></tr></thead><tbody>" +
-        triImpression.map(function (e, i) { return "<tr><td>" + (i + 1) + "</td><td>" + esc(e.nom + " " + e.prenom) + "</td><td>" + esc(e.classeNom) + "</td><td>" + esc(e.naiss || "-") + "</td></tr>"; }).join("") +
-        "</tbody></table></div>";
+    // Un bloc d'impression par classe (une classe = une page ; numérotation recommencée).
+    const impression = d.classes.map(function (c) {
+        const liste = d.eleves.filter(function (e) { return e.classe === c.id; });
+        if (!liste.length) return "";
+        return '<div class="print-only print-bloc" data-classe="' + esc(c.id) + '"><h1>LISTE DES ÉLÈVES - ' + esc(c.nom.toUpperCase()) +
+            "</h1><p class='print-sous'>" + esc(d.sessionNom) + " — " + liste.length + " élève" + (liste.length > 1 ? "s" : "") + "</p>" +
+            "<table><thead><tr><th>N°</th><th>Nom et prénom</th><th>Date de naissance</th></tr></thead><tbody>" +
+            liste.map(function (e, i) {
+                return "<tr><td>" + (i + 1) + "</td><td>" + esc(e.nom + " " + e.prenom) + "</td><td>" + esc(e.naiss || "-") + "</td></tr>";
+            }).join("") + "</tbody></table></div>";
+    }).join("");
 
     return '<div class="card no-print"><div class="row between" style="margin-bottom:14px"><h2 style="border:0;padding:0;margin:0">👥 Élèves — ' + esc(d.sessionNom) + "</h2>" +
-        '<button type="button" class="btn red small" data-click="print">🖨️ Imprimer / PDF</button></div>' +
+        '<div class="row"><select id="imprClasse" title="Classe à imprimer"><option value="">Toutes les classes (1 page par classe)</option>' +
+        options(d.classes, "id", function (c) { return c.nom; }) + "</select>" +
+        '<button type="button" class="btn red small" data-click="print">🖨️ Imprimer / PDF</button></div></div>' +
         '<form data-act="addEleve" data-reset class="row end item"><div><label>Nom</label><input name="nom" required maxlength="100" style="width:130px;text-transform:uppercase"></div>' +
         '<div><label>Prénom</label><input name="prenom" required maxlength="100" style="width:150px"></div>' +
         '<div><label>Date de naissance</label><input name="naiss" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px"></div>' +
@@ -363,7 +370,7 @@ ROOT.addEventListener("submit", async function (ev) {
 ROOT.addEventListener("click", async function (ev) {
     const b = ev.target.closest("[data-click]");
     if (!b) return;
-    if (b.dataset.click === "print") window.print();
+    if (b.dataset.click === "print") imprimerClasse();
     if (b.dataset.click === "logout") {
         try { await api("logout"); } catch (e) { /* on se déconnecte quand même */ }
         viderSession();
@@ -372,6 +379,22 @@ ROOT.addEventListener("click", async function (ev) {
         render();
     }
 });
+
+/** Imprime la classe choisie dans la liste (ou toutes, une par page). */
+function imprimerClasse() {
+    const sel = document.getElementById("imprClasse");
+    const choix = sel ? sel.value : "";
+    const blocs = Array.prototype.slice.call(ROOT.querySelectorAll(".print-bloc"));
+    const visibles = blocs.filter(function (b) { return !choix || b.dataset.classe === choix; });
+    if (!visibles.length) { alert("Aucun élève à imprimer dans cette classe."); return; }
+    blocs.forEach(function (b) { b.classList.toggle("no-print", visibles.indexOf(b) < 0); });
+    const nettoyer = function () {
+        blocs.forEach(function (b) { b.classList.remove("no-print"); });
+        window.removeEventListener("afterprint", nettoyer);
+    };
+    window.addEventListener("afterprint", nettoyer);
+    window.print();
+}
 
 // Une saisie non enregistrée ne doit jamais être effacée par un rafraîchissement automatique.
 ROOT.addEventListener("input", function (ev) { ev.target.dataset.dirty = "1"; });

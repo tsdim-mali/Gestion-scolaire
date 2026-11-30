@@ -75,6 +75,8 @@ td { padding: 12px 16px; border-top: 1px solid #f1f5f9; } tr:hover td { backgrou
 
 /* Impression (liste des élèves) */
 .print-only { display: none; }
+.print-sous { text-align: center; color: #475569; margin: -8px 0 16px; }
+@media print { .print-bloc { break-after: page; page-break-after: always; } .print-bloc:last-child { break-after: auto; page-break-after: auto; } }
 @media print {
     body { background: #fff; } .no-print, .nav { display: none !important; }
     .print-only { display: block; } .wrap { padding: 0; max-width: none; }
