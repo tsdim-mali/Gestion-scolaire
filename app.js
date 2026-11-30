@@ -13,6 +13,9 @@ const S = {
 
 function lireJson(s) { try { return JSON.parse(s); } catch (e) { return null; } }
 
+// Classes dont la liste d'élèves est dépliée (conservé après chaque rechargement de la page).
+S.ouvertes = new Set((lireJson(sessionStorage.getItem("gs_ouvertes")) || []).map(String));
+
 /** Échappe tout texte venant du serveur avant de l'insérer dans le HTML (anti-XSS). */
 function esc(v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
@@ -285,7 +288,7 @@ async function pageClasses() {
 
 async function pageEleves() {
     const d = await api("elevesList");
-    const lignes = d.eleves.map(function (e) {
+    const carte = function (e) {
         return '<div class="item stack"><form data-act="updEleve" class="row"><input type="hidden" name="id" value="' + e.id + '">' +
             '<input name="nom" value="' + esc(e.nom) + '" required maxlength="100" style="width:130px;text-transform:uppercase;font-weight:700">' +
             '<input name="prenom" value="' + esc(e.prenom) + '" required maxlength="100" style="width:160px">' +
@@ -298,7 +301,23 @@ async function pageEleves() {
             '<button class="btn green small" type="submit">Créer / modifier le compte</button></form>' +
             '<form data-act="delEleve" data-confirm="Supprimer cet élève (toutes sessions, notes et compte) ?"><input type="hidden" name="id" value="' + e.id +
             '"><button class="btn red small" type="submit">🗑️ Supprimer</button></form></div></div>';
-    }).join("") || '<p class="vide">Aucun élève dans la session active.</p>';
+    };
+
+    // Une liste déroulante par classe : un clic sur le nom de la classe affiche ses élèves.
+    const parClasse = {};
+    d.eleves.forEach(function (e) { (parClasse[e.classe] = parClasse[e.classe] || []).push(e); });
+    const lignes = d.classes.map(function (c) {
+        const liste = parClasse[c.id] || [];
+        return '<details class="classe-bloc" data-classe="' + esc(c.id) + '"' + (S.ouvertes.has(String(c.id)) ? " open" : "") + ">" +
+            '<summary><span class="grow">🏫 ' + esc(c.nom) + '</span><span class="badge muted">' + liste.length + " élève" + (liste.length > 1 ? "s" : "") + "</span></summary>" +
+            '<div class="contenu">' + (liste.map(carte).join("") || '<p class="vide">Aucun élève dans cette classe.</p>') + "</div></details>";
+    }).join("") || '<p class="vide">Aucune classe : créez-en une dans « Structure, Profs &amp; Sessions ».</p>';
+
+    const barre = '<div class="row between" style="margin-bottom:12px"><div class="row">' +
+        '<button type="button" class="btn blue small" data-click="reload">🔄 Recharger la liste</button>' +
+        '<button type="button" class="btn small" data-click="ouvrirTout">Tout ouvrir</button>' +
+        '<button type="button" class="btn small" data-click="fermerTout">Tout fermer</button></div>' +
+        '<span class="doux">' + d.eleves.length + " élève" + (d.eleves.length > 1 ? "s" : "") + " au total</span></div>";
 
     // Un bloc d'impression par classe (une classe = une page ; numérotation recommencée).
     const impression = d.classes.map(function (c) {
@@ -320,7 +339,7 @@ async function pageEleves() {
         '<div><label>Prénom</label><input name="prenom" required maxlength="100" style="width:150px"></div>' +
         '<div><label>Date de naissance</label><input name="naiss" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px"></div>' +
         '<div><label>Classe</label><select name="classe" required><option value="">-- Choisir --</option>' + options(d.classes, "id", function (c) { return c.nom; }) + "</select></div>" +
-        '<button class="btn amber" type="submit">➕ Inscrire l\'élève</button></form>' + lignes + "</div>" + impression;
+        '<button class="btn amber" type="submit">➕ Inscrire l\'élève</button></form>' + barre + lignes + "</div>" + impression;
 }
 
 // ---------------------------------------------------------------------
@@ -371,6 +390,11 @@ ROOT.addEventListener("click", async function (ev) {
     const b = ev.target.closest("[data-click]");
     if (!b) return;
     if (b.dataset.click === "print") imprimerClasse();
+    if (b.dataset.click === "reload") { flash("Liste actualisée."); render(); }
+    if (b.dataset.click === "ouvrirTout" || b.dataset.click === "fermerTout") {
+        const ouvrir = b.dataset.click === "ouvrirTout";
+        ROOT.querySelectorAll("details.classe-bloc").forEach(function (x) { x.open = ouvrir; });
+    }
     if (b.dataset.click === "logout") {
         try { await api("logout"); } catch (e) { /* on se déconnecte quand même */ }
         viderSession();
@@ -379,6 +403,14 @@ ROOT.addEventListener("click", async function (ev) {
         render();
     }
 });
+
+// Mémorise les classes dépliées (l'événement "toggle" ne remonte pas : on l'écoute en capture).
+ROOT.addEventListener("toggle", function (ev) {
+    const x = ev.target;
+    if (!x.classList || !x.classList.contains("classe-bloc")) return;
+    if (x.open) S.ouvertes.add(x.dataset.classe); else S.ouvertes.delete(x.dataset.classe);
+    try { sessionStorage.setItem("gs_ouvertes", JSON.stringify(Array.from(S.ouvertes))); } catch (e) { /* facultatif */ }
+}, true);
 
 /** Imprime la classe choisie dans la liste (ou toutes, une par page). */
 function imprimerClasse() {

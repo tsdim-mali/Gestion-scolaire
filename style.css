@@ -74,6 +74,15 @@ td { padding: 12px 16px; border-top: 1px solid #f1f5f9; } tr:hover td { backgrou
 .moyenne { text-align: right; font-weight: 700; margin-top: 14px; }
 
 /* Impression (liste des élèves) */
+/* Listes déroulantes par classe */
+.classe-bloc { background: #fff; border: 1px solid var(--bord); border-radius: 10px; margin-bottom: 12px; }
+.classe-bloc > summary { cursor: pointer; padding: 12px 16px; font-weight: 800; list-style: none; display: flex; align-items: center; gap: 10px; }
+.classe-bloc > summary::-webkit-details-marker { display: none; }
+.classe-bloc > summary::before { content: "▶"; font-size: .7rem; color: var(--doux); transition: transform .15s; }
+.classe-bloc[open] > summary::before { transform: rotate(90deg); }
+.classe-bloc[open] > summary { border-bottom: 1px solid var(--bord); }
+.classe-bloc > summary:hover { background: #f8fafc; border-radius: 10px; }
+.classe-bloc .contenu { padding: 12px; }
 .print-only { display: none; }
 .print-sous { text-align: center; color: #475569; margin: -8px 0 16px; }
 @media print { .print-bloc { break-after: page; page-break-after: always; } .print-bloc:last-child { break-after: auto; page-break-after: auto; } }
