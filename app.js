@@ -93,6 +93,40 @@ async function render() {
 function afficher(id, html) {
     if (id !== S.renderId) return;   // une page plus récente a été demandée
     ROOT.innerHTML = layout(html);
+    filtrerEleves();   // réapplique la recherche en cours (page « Gérer Élèves »)
+}
+
+/** Minuscules sans accents : « Coulibaly », « coulibály » et « COULIBALY » se valent. */
+function normaliser(s) {
+    return String(s == null ? "" : s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+}
+
+/** Filtre la liste des élèves selon le texte du champ de recherche. */
+function filtrerEleves() {
+    const champ = ROOT.querySelector("#rechercheEleve");
+    if (!champ) return;
+    S.recherche = champ.value;
+    const q = normaliser(champ.value);
+    let total = 0;
+    ROOT.querySelectorAll("details.classe-bloc").forEach(function (bloc) {
+        let n = 0;
+        bloc.querySelectorAll(".carte-eleve").forEach(function (c) {
+            const visible = !q || String(c.dataset.recherche).indexOf(q) >= 0;
+            c.hidden = !visible;
+            if (visible) n++;
+        });
+        total += n;
+        bloc.hidden = !!q && n === 0;                 // classe sans résultat : masquée
+        if (q && n > 0 && !bloc.open) {               // classe avec résultat : dépliée automatiquement
+            bloc.dataset.auto = "1";
+            bloc.open = true;
+        } else if (!q && bloc.dataset.auto === "1") { // recherche effacée : on remet l'état d'origine
+            delete bloc.dataset.auto;
+            bloc.open = S.ouvertes.has(String(bloc.dataset.classe));
+        }
+    });
+    const info = ROOT.querySelector("#resultatRecherche");
+    if (info) info.textContent = !q ? "" : total ? total + " résultat" + (total > 1 ? "s" : "") : "Aucun élève trouvé.";
 }
 
 function layout(contenu) {
@@ -289,7 +323,8 @@ async function pageClasses() {
 async function pageEleves() {
     const d = await api("elevesList");
     const carte = function (e) {
-        return '<div class="item stack"><form data-act="updEleve" class="row"><input type="hidden" name="id" value="' + e.id + '">' +
+        return '<div class="item stack carte-eleve" data-recherche="' + esc(normaliser(e.nom + " " + e.prenom + " " + e.prenom + " " + e.nom + " " + e.username + " " + e.classeNom)) +
+            '"><form data-act="updEleve" class="row"><input type="hidden" name="id" value="' + e.id + '">' +
             '<input name="nom" value="' + esc(e.nom) + '" required maxlength="100" style="width:130px;text-transform:uppercase;font-weight:700">' +
             '<input name="prenom" value="' + esc(e.prenom) + '" required maxlength="100" style="width:160px">' +
             '<input name="naiss" value="' + esc(e.naiss) + '" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px">' +
@@ -313,7 +348,9 @@ async function pageEleves() {
             '<div class="contenu">' + (liste.map(carte).join("") || '<p class="vide">Aucun élève dans cette classe.</p>') + "</div></details>";
     }).join("") || '<p class="vide">Aucune classe : créez-en une dans « Structure, Profs &amp; Sessions ».</p>';
 
-    const barre = '<div class="row between" style="margin-bottom:12px"><div class="row">' +
+    const barre = '<div class="row" style="margin-bottom:12px"><input type="search" id="rechercheEleve" class="grow" autocomplete="off" value="' + esc(S.recherche || "") +
+        '" placeholder="🔍 Chercher un élève (nom, prénom ou identifiant)…"><span id="resultatRecherche" class="doux"></span></div>' +
+        '<div class="row between" style="margin-bottom:12px"><div class="row">' +
         '<button type="button" class="btn blue small" data-click="reload">🔄 Recharger la liste</button>' +
         '<button type="button" class="btn small" data-click="ouvrirTout">Tout ouvrir</button>' +
         '<button type="button" class="btn small" data-click="fermerTout">Tout fermer</button></div>' +
@@ -408,6 +445,7 @@ ROOT.addEventListener("click", async function (ev) {
 ROOT.addEventListener("toggle", function (ev) {
     const x = ev.target;
     if (!x.classList || !x.classList.contains("classe-bloc")) return;
+    if (x.dataset.auto === "1") return;   // ouverture automatique due à la recherche : à ne pas mémoriser
     if (x.open) S.ouvertes.add(x.dataset.classe); else S.ouvertes.delete(x.dataset.classe);
     try { sessionStorage.setItem("gs_ouvertes", JSON.stringify(Array.from(S.ouvertes))); } catch (e) { /* facultatif */ }
 }, true);
@@ -429,7 +467,10 @@ function imprimerClasse() {
 }
 
 // Une saisie non enregistrée ne doit jamais être effacée par un rafraîchissement automatique.
-ROOT.addEventListener("input", function (ev) { ev.target.dataset.dirty = "1"; });
+ROOT.addEventListener("input", function (ev) {
+    if (ev.target.id === "rechercheEleve") { filtrerEleves(); return; }
+    ev.target.dataset.dirty = "1";
+});
 
 // Rafraîchissement automatique toutes les 30 s sur les pages de consultation / saisie des notes.
 setInterval(function () {
