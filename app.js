@@ -1,7 +1,7 @@
 "use strict";
 
 // >>> COLLEZ ICI l'URL de déploiement Apps Script (elle se termine par /exec)
-const API_URL = "";
+const API_URL = "https://script.google.com/macros/s/AKfycbwd8wqfWUrZp-gWcjrpZsI6YNZQeQarBB3mUUbH_UYfbkh8TTU4bVa8QG_Hf3mO5E9I/exec";
 
 const ROOT = document.getElementById("app");
 const S = {
