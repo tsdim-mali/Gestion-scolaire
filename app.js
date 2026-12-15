@@ -82,6 +82,7 @@ async function render() {
         if (r.path === "/compte") html = pageCompte();
         else if (r.path === "/classes" && role === "ADMIN") html = await pageClasses();
         else if (r.path === "/eleves" && role === "ADMIN") html = await pageEleves();
+        else if (r.path === "/paiements" && role === "ADMIN") html = await pagePaiements(r.q);
         else if (role === "ELEVE") html = await pageEleve(r.q);
         else html = await pageDashboard(r.q);
         afficher(id, html);
@@ -142,6 +143,7 @@ function layout(contenu) {
         if (role === "ADMIN") {
             liens.push('<a href="#/classes">Structure, Profs &amp; Sessions</a>');
             liens.push('<a href="#/eleves">👥 Gérer Élèves</a>');
+            liens.push('<a href="#/paiements">💰 Paiements</a>');
         }
         nav = '<nav class="nav"><div class="nav-in">' + marque + '<div class="nav-links">' + liens.join("") +
             '<a class="user" href="#/compte">' + esc(S.user.username) + "</a>" +
@@ -166,6 +168,66 @@ function options(liste, valeur, libelle, choisie) {
     return liste.map(function (x) {
         return '<option value="' + esc(x[valeur]) + '"' + (x[valeur] === choisie ? " selected" : "") + ">" + esc(libelle(x)) + "</option>";
     }).join("");
+}
+
+// ---------------------------------------------------------------------
+// Section « Fondamental » : Jardin, 1ère à 9ème année (séparée des autres classes)
+// ---------------------------------------------------------------------
+const NIVEAUX_FONDA = ["Jardin", "1ère année", "2ème année", "3ème année", "4ème année",
+    "5ème année", "6ème année", "7ème année", "8ème année", "9ème année"];
+
+function niveauFonda(texte) {
+    const n = normaliser(texte);
+    if (/jardin|maternelle/.test(n)) return 0;
+    const m = /^([1-9])\s*(?:e|eme|ere|re|er|ieme)?\s*(?:annee|an)?$/.exec(n);
+    return m ? parseInt(m[1], 10) : -1;
+}
+/** Une classe est « fondamentale » si son niveau (ou son nom) est Jardin ou 1ère…9ème année. */
+function estFondamental(c) {
+    return niveauFonda(c.niveau) >= 0 || niveauFonda(c.nom) >= 0;
+}
+function ordreFonda(c) {
+    return Math.max(niveauFonda(c.niveau), niveauFonda(c.nom));
+}
+/** Sépare les classes en { fonda (triées Jardin→9ème), autres }. */
+function separerClasses(classes) {
+    const fonda = classes.filter(estFondamental).sort(function (a, b) { return ordreFonda(a) - ordreFonda(b); });
+    const autres = classes.filter(function (c) { return !estFondamental(c); });
+    return { fonda: fonda, autres: autres };
+}
+const TITRE_FONDA = "🧒 Fondamental (Jardin à 9ème année)";
+const TITRE_AUTRES = "🎓 Autres classes";
+
+/** Liste de classes en <option>, groupées en deux <optgroup> quand les deux sections existent. */
+function optionsClasses(classes, choisie) {
+    const g = separerClasses(classes);
+    const lib = function (c) { return c.nom; };
+    if (!g.fonda.length || !g.autres.length) return options(classes, "id", lib, choisie);
+    return '<optgroup label="' + esc(TITRE_FONDA) + '">' + options(g.fonda, "id", lib, choisie) + "</optgroup>" +
+        '<optgroup label="' + esc(TITRE_AUTRES) + '">' + options(g.autres, "id", lib, choisie) + "</optgroup>";
+}
+/** Affiche deux sections titrées (Fondamental / Autres) avec le rendu d'une classe donné par `rendu`. */
+function sectionsClasses(classes, rendu, vide) {
+    if (!classes.length) return vide;
+    const g = separerClasses(classes);
+    const bloc = function (titre, liste) {
+        return liste.length ? '<h3 class="section-titre">' + titre + " <span class='doux'>(" + liste.length + ")</span></h3>" + liste.map(rendu).join("") : "";
+    };
+    return bloc(TITRE_FONDA, g.fonda) + bloc(TITRE_AUTRES, g.autres);
+}
+
+function moisCourant() {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+}
+function moisEnLettres(m) {
+    const p = String(m).split("-");
+    if (p.length !== 2) return String(m);
+    const nom = new Date(+p[0], +p[1] - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+    return nom.charAt(0).toUpperCase() + nom.slice(1);
+}
+function fcfa(n) {
+    return Number(n || 0).toLocaleString("fr-FR");
 }
 
 // ---------------------------------------------------------------------
@@ -215,7 +277,7 @@ async function pageDashboard(q) {
 
     const choix = '<div class="card"><h2>Sélectionner la classe à observer</h2><form data-nav="dash" data-s="' + esc(d.sessionId) + '" class="row">' +
         '<select name="c" style="min-width:260px"><option value="">-- Choisir la classe --</option>' +
-        options(d.classes, "id", function (c) { return c.nom + " (" + c.niveau + ")"; }, d.classeId) +
+        optionsClasses(d.classes, d.classeId) +
         '</select><button class="btn primary" type="submit">Afficher</button></form></div>';
 
     let detail = "";
@@ -273,11 +335,12 @@ async function pageClasses() {
             "<td class='r'>" + actions + "</td></tr>";
     }).join("");
 
-    const classes = d.classes.map(function (c) {
+    const itemClasse = function (c) {
         return '<div class="item row between"><b>' + esc(c.nom) + " (" + esc(c.niveau) + ")</b>" +
             '<form data-act="delClasse" data-confirm="Supprimer cette classe supprimera aussi ses inscriptions, cours et notes. Continuer ?"><input type="hidden" name="id" value="' + c.id +
             '"><button class="btn red small" type="submit">Supprimer</button></form></div>';
-    }).join("") || '<p class="doux">Aucune classe.</p>';
+    };
+    const classes = sectionsClasses(d.classes, itemClasse, '<p class="doux">Aucune classe.</p>');
 
     const cours = d.cours.map(function (c) {
         return '<div class="item"><form data-act="updCours" class="row"><input type="hidden" name="id" value="' + c.id + '">' +
@@ -305,7 +368,10 @@ async function pageClasses() {
         '<div class="table-wrap"><table><thead><tr><th>Statut</th><th>Nom du dossier</th><th class="r">Actions</th></tr></thead><tbody>' + sessions + "</tbody></table></div></div>" +
         '<div class="grid2"><div class="card"><h2>🏫 Gérer les classes</h2>' +
         '<form data-act="addClasse" data-reset class="stack"><div><label>Nom de la classe</label><input name="nom" required maxlength="100" placeholder="Ex : Licence 3 Génie Civil"></div>' +
-        '<div><label>Niveau</label><input name="niveau" required maxlength="20" placeholder="Ex : L3"></div><button class="btn primary" type="submit" style="width:100%">Créer la classe</button></form>' +
+        '<div><label>Niveau</label><input name="niveau" required maxlength="20" list="niveauxListe" placeholder="Ex : L3, Jardin, 5ème année"></div>' +
+        '<datalist id="niveauxListe">' + NIVEAUX_FONDA.map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + '</datalist>' +
+        '<button class="btn amber" type="button" data-click="creerFonda" style="width:100%">🧒 Créer d\'un coup Jardin → 9ème année</button>' +
+        '<button class="btn primary" type="submit" style="width:100%">Créer la classe</button></form>' +
         "<h3>Classes existantes</h3>" + classes + "<h3>📚 Cours et coefficients</h3><div class='scroll'>" + cours + "</div></div>" +
         '<div class="card"><h2>👨‍🏫 Gérer les professeurs &amp; cours</h2>' +
         '<form data-act="addEns" data-reset class="stack"><div class="row"><input class="grow" name="nom" placeholder="Nom" required><input class="grow" name="prenom" placeholder="Prénom" required></div>' +
@@ -328,7 +394,7 @@ async function pageEleves() {
             '<input name="nom" value="' + esc(e.nom) + '" required maxlength="100" style="width:130px;text-transform:uppercase;font-weight:700">' +
             '<input name="prenom" value="' + esc(e.prenom) + '" required maxlength="100" style="width:160px">' +
             '<input name="naiss" value="' + esc(e.naiss) + '" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px">' +
-            '<select name="classe" required>' + options(d.classes, "id", function (c) { return c.nom; }, e.classe) + "</select>" +
+            '<select name="classe" required>' + optionsClasses(d.classes, e.classe) + "</select>" +
             '<button class="btn blue small" type="submit">💾 Modifier</button></form>' +
             '<div class="row between end"><form data-act="setCompteEleve" class="row end grow"><input type="hidden" name="id" value="' + e.id + '">' +
             '<div class="grow"><label>🔑 Identifiant</label><input name="username" value="' + esc(e.username) + '" required maxlength="50" placeholder="ex : jdupont" style="width:100%"></div>' +
@@ -341,12 +407,13 @@ async function pageEleves() {
     // Une liste déroulante par classe : un clic sur le nom de la classe affiche ses élèves.
     const parClasse = {};
     d.eleves.forEach(function (e) { (parClasse[e.classe] = parClasse[e.classe] || []).push(e); });
-    const lignes = d.classes.map(function (c) {
+    const blocClasse = function (c) {
         const liste = parClasse[c.id] || [];
         return '<details class="classe-bloc" data-classe="' + esc(c.id) + '"' + (S.ouvertes.has(String(c.id)) ? " open" : "") + ">" +
             '<summary><span class="grow">🏫 ' + esc(c.nom) + '</span><span class="badge muted">' + liste.length + " élève" + (liste.length > 1 ? "s" : "") + "</span></summary>" +
             '<div class="contenu">' + (liste.map(carte).join("") || '<p class="vide">Aucun élève dans cette classe.</p>') + "</div></details>";
-    }).join("") || '<p class="vide">Aucune classe : créez-en une dans « Structure, Profs &amp; Sessions ».</p>';
+    };
+    const lignes = sectionsClasses(d.classes, blocClasse, '<p class="vide">Aucune classe : créez-en une dans « Structure, Profs &amp; Sessions ».</p>');
 
     const barre = '<div class="row" style="margin-bottom:12px"><input type="search" id="rechercheEleve" class="grow" autocomplete="off" value="' + esc(S.recherche || "") +
         '" placeholder="🔍 Chercher un élève (nom, prénom ou identifiant)…"><span id="resultatRecherche" class="doux"></span></div>' +
@@ -370,13 +437,71 @@ async function pageEleves() {
 
     return '<div class="card no-print"><div class="row between" style="margin-bottom:14px"><h2 style="border:0;padding:0;margin:0">👥 Élèves — ' + esc(d.sessionNom) + "</h2>" +
         '<div class="row"><select id="imprClasse" title="Classe à imprimer"><option value="">Toutes les classes (1 page par classe)</option>' +
-        options(d.classes, "id", function (c) { return c.nom; }) + "</select>" +
+        optionsClasses(d.classes) + "</select>" +
         '<button type="button" class="btn red small" data-click="print">🖨️ Imprimer / PDF</button></div></div>' +
         '<form data-act="addEleve" data-reset class="row end item"><div><label>Nom</label><input name="nom" required maxlength="100" style="width:130px;text-transform:uppercase"></div>' +
         '<div><label>Prénom</label><input name="prenom" required maxlength="100" style="width:150px"></div>' +
         '<div><label>Date de naissance</label><input name="naiss" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px"></div>' +
-        '<div><label>Classe</label><select name="classe" required><option value="">-- Choisir --</option>' + options(d.classes, "id", function (c) { return c.nom; }) + "</select></div>" +
+        '<div><label>Classe</label><select name="classe" required><option value="">-- Choisir --</option>' + optionsClasses(d.classes) + "</select></div>" +
         '<button class="btn amber" type="submit">➕ Inscrire l\'élève</button></form>' + barre + lignes + "</div>" + impression;
+}
+
+const STATUTS_PAIE = [
+    { v: "PAYE", l: "✅ Payé" },
+    { v: "PARTIEL", l: "🟠 Partiel" },
+    { v: "IMPAYE", l: "❌ Impayé" }
+];
+
+async function pagePaiements(q) {
+    const mois = /^\d{4}-\d{2}$/.test(q.get("m") || "") ? q.get("m") : moisCourant();
+    const classeId = q.get("c") || "";
+    const frais = q.get("f") || "";
+    const res = await Promise.all([api("elevesList"), api("paiementsMois", { mois: mois })]);
+    const d = res[0];
+    const parEleve = {};
+    (res[1].paiements || []).forEach(function (p) { parEleve[String(p.eleve)] = p; });
+
+    const classes = separerClasses(d.classes).fonda;
+    const visibles = classes.filter(function (c) { return !classeId || String(c.id) === classeId; });
+
+    // Statistiques du mois sur les classes affichées
+    let nbPaye = 0, nbPartiel = 0, nbImpaye = 0, total = 0;
+    const ligne = function (e) {
+        const p = parEleve[String(e.id)] || {};
+        const statut = p.statut || "IMPAYE";
+        if (statut === "PAYE") nbPaye++; else if (statut === "PARTIEL") nbPartiel++; else nbImpaye++;
+        total += Number(p.montant || 0);
+        const badge = statut === "PAYE" ? '<span class="badge ok">Payé</span>'
+            : statut === "PARTIEL" ? '<span class="badge" style="background:#fef3c7;color:#92400e">Partiel</span>'
+            : '<span class="badge ko">Impayé</span>';
+        const montant = p.montant != null && p.montant !== "" ? p.montant : (statut === "IMPAYE" ? frais : "");
+        return '<form data-act="setPaiement" class="row end item"><input type="hidden" name="eleve" value="' + esc(e.id) + '"><input type="hidden" name="mois" value="' + esc(mois) + '">' +
+            '<div class="grow"><b>' + esc(e.nom) + " " + esc(e.prenom) + "</b><br>" + badge + "</div>" +
+            '<div><label>Montant payé</label><input type="number" name="montant" min="0" step="any" value="' + esc(montant) + '" style="width:120px"></div>' +
+            '<div><label>Date de paiement</label><input type="date" name="date" value="' + esc(p.date || "") + '"></div>' +
+            '<div><label>Statut</label><select name="statut">' + STATUTS_PAIE.map(function (s) {
+                return '<option value="' + s.v + '"' + (s.v === statut ? " selected" : "") + ">" + s.l + "</option>";
+            }).join("") + "</select></div>" +
+            '<button class="btn green small" type="submit">💾 Enregistrer</button></form>';
+    };
+    const blocs = visibles.map(function (c) {
+        const liste = d.eleves.filter(function (e) { return e.classe === c.id; });
+        return '<div class="card"><h2>🏫 ' + esc(c.nom) + ' <span class="doux">(' + liste.length + " élève" + (liste.length > 1 ? "s" : "") + ")</span></h2>" +
+            (liste.map(ligne).join("") || '<p class="vide">Aucun élève dans cette classe.</p>') + "</div>";
+    }).join("") || '<div class="card"><p class="vide">Aucune classe Jardin à 9ème année. Créez-les dans « Structure, Profs &amp; Sessions ».</p></div>';
+
+    const filtre = '<div class="card no-print"><h2>💰 Paiements — ' + esc(moisEnLettres(mois)) + "</h2>" +
+        '<form data-nav="paie" class="row end"><div><label>Mois</label><input type="month" name="m" value="' + esc(mois) + '" required></div>' +
+        '<div><label>Classe</label><select name="c"><option value="">Toutes (Jardin → 9ème)</option>' + options(classes, "id", function (c) { return c.nom; }, classeId) + "</select></div>" +
+        '<div><label>Montant mensuel par défaut</label><input type="number" name="f" min="0" step="any" value="' + esc(frais) + '" placeholder="Ex : 25000" style="width:170px"></div>' +
+        '<button class="btn primary" type="submit">Afficher</button></form>' +
+        '<p class="doux" style="margin-top:10px">Le montant par défaut pré-remplit les élèves impayés. Si vous choisissez « Payé » sans date, la date du jour est enregistrée.</p></div>';
+
+    const stats = '<div class="grid3"><div class="card stat"><div class="lib">Payé</div><div class="val ok">' + nbPaye + '</div></div>' +
+        '<div class="card stat"><div class="lib">Partiel / Impayé</div><div class="val" style="color:var(--ko)">' + nbPartiel + " / " + nbImpaye + "</div></div>" +
+        '<div class="card stat"><div class="lib">Total encaissé (ce mois)</div><div class="val">' + esc(fcfa(total)) + "</div></div></div>";
+
+    return filtre + stats + blocs;
 }
 
 // ---------------------------------------------------------------------
@@ -392,6 +517,9 @@ ROOT.addEventListener("submit", async function (ev) {
         if (f.dataset.nav === "dash") {
             const c = v.get("c");
             location.hash = "#/?s=" + encodeURIComponent(f.dataset.s || "") + (c ? "&c=" + encodeURIComponent(c) : "");
+        } else if (f.dataset.nav === "paie") {
+            const cible = "#/paiements?m=" + encodeURIComponent(v.get("m") || "") + "&c=" + encodeURIComponent(v.get("c") || "") + "&f=" + encodeURIComponent(v.get("f") || "");
+            if (location.hash === cible) render(); else location.hash = cible;   // même adresse : pas d'événement hashchange
         } else {
             location.hash = "#/?s=" + encodeURIComponent(v.get("s") || "");
         }
@@ -431,6 +559,24 @@ ROOT.addEventListener("click", async function (ev) {
     if (b.dataset.click === "ouvrirTout" || b.dataset.click === "fermerTout") {
         const ouvrir = b.dataset.click === "ouvrirTout";
         ROOT.querySelectorAll("details.classe-bloc").forEach(function (x) { x.open = ouvrir; });
+    }
+    if (b.dataset.click === "creerFonda") {
+        if (!confirm("Créer les classes Jardin, 1ère à 9ème année (celles qui existent déjà seront ignorées) ?")) return;
+        b.disabled = true;
+        try {
+            const d = await api("adminData");
+            const existantes = d.classes.filter(estFondamental).map(function (c) { return ordreFonda(c); });
+            let n = 0;
+            for (let i = 0; i < NIVEAUX_FONDA.length; i++) {
+                if (existantes.indexOf(i) >= 0) continue;
+                await api("addClasse", { nom: NIVEAUX_FONDA[i], niveau: NIVEAUX_FONDA[i] });
+                n++;
+            }
+            flash(n ? n + " classe" + (n > 1 ? "s" : "") + " créée" + (n > 1 ? "s" : "") + "." : "Toutes les classes existent déjà.");
+        } catch (e) {
+            flash(e.message, "error");
+        }
+        render();
     }
     if (b.dataset.click === "logout") {
         try { await api("logout"); } catch (e) { /* on se déconnecte quand même */ }

@@ -92,3 +92,7 @@ td { padding: 12px 16px; border-top: 1px solid #f1f5f9; } tr:hover td { backgrou
     .print-only h1 { text-align: center; font-size: 18px; margin-bottom: 18px; }
     .print-only table th, .print-only table td { border: 1px solid #cbd5e1; padding: 6px 10px; }
 }
+
+/* Sections Fondamental / Autres classes */
+.section-titre { margin: 18px 0 10px !important; padding: 6px 10px; background: #eff6ff; border-left: 4px solid var(--primaire); color: #1e3a8a !important; border-radius: 4px; }
+.classe-bloc + .section-titre { margin-top: 24px !important; }
