@@ -11,6 +11,9 @@ const S = {
     renderId: 0
 };
 
+/** Super admin ou admin : mêmes droits de gestion (le super admin gère en plus les admins). */
+function estAdmin() { return !!S.user && (S.user.role === "ADMIN" || S.user.role === "SUPER_ADMIN"); }
+
 function lireJson(s) { try { return JSON.parse(s); } catch (e) { return null; } }
 
 // Classes dont la liste d'élèves est dépliée (conservé après chaque rechargement de la page).
@@ -77,12 +80,15 @@ async function render() {
     }
     if (r.path === "/login") { location.hash = "#/"; return; }
     try {
-        const role = S.user.role;
+        const role = S.user.role, adm = estAdmin();
         let html;
         if (r.path === "/compte") html = pageCompte();
-        else if (r.path === "/classes" && role === "ADMIN") html = await pageClasses();
-        else if (r.path === "/eleves" && role === "ADMIN") html = await pageEleves();
-        else if (r.path === "/paiements" && role === "ADMIN") html = await pagePaiements(r.q);
+        else if (r.path === "/admins" && role === "SUPER_ADMIN") html = await pageAdmins();
+        else if (r.path === "/classes" && adm) html = await pageClasses();
+        else if (r.path === "/eleves" && adm) html = await pageEleves();
+        else if (r.path === "/releves" && adm) html = await pageReleves(r.q);
+        else if (r.path === "/releve" && adm) html = await pageReleve(r.q);
+        else if (r.path === "/paiements" && adm) html = await pagePaiements(r.q);
         else if (role === "ELEVE") html = await pageEleve(r.q);
         else html = await pageDashboard(r.q);
         afficher(id, html);
@@ -135,16 +141,19 @@ function layout(contenu) {
     let nav = "";
     if (S.token && S.user) {
         const role = S.user.role;
-        const marque = role === "ADMIN" ? '<a class="brand admin" href="#/">(L.P.M.C.T)</a>'
+        const marque = role === "SUPER_ADMIN" ? '<a class="brand admin" href="#/">(L.P.M.C.T) · SUPER ADMIN</a>'
+            : role === "ADMIN" ? '<a class="brand admin" href="#/">(L.P.M.C.T)</a>'
             : role === "ENSEIGNANT" ? '<a class="brand ens" href="#/">ESPACE ENSEIGNANT</a>'
             : '<a class="brand eleve" href="#/">ESPACE ÉLÈVE</a>';
         const liens = [];
         if (role !== "ELEVE") liens.push('<a href="#/">Classements &amp; Notes</a>');
-        if (role === "ADMIN") {
+        if (estAdmin()) {
             liens.push('<a href="#/classes">Structure, Profs &amp; Sessions</a>');
             liens.push('<a href="#/eleves">👥 Gérer Élèves</a>');
+            liens.push('<a href="#/releves">📄 Relevés de notes</a>');
             liens.push('<a href="#/paiements">💰 Paiements</a>');
         }
+        if (role === "SUPER_ADMIN") liens.push('<a href="#/admins">🛡️ Administrateurs</a>');
         nav = '<nav class="nav"><div class="nav-in">' + marque + '<div class="nav-links">' + liens.join("") +
             '<a class="user" href="#/compte">' + esc(S.user.username) + "</a>" +
             '<button type="button" class="linklike" data-click="logout">Déconnexion</button></div></div></nav>';
@@ -252,7 +261,7 @@ function pageCompte() {
 
 async function pageDashboard(q) {
     const d = await api("dashboard", { sessionId: q.get("s"), classeId: q.get("c") });
-    const admin = S.user.role === "ADMIN";
+    const admin = estAdmin();
     const suffixeClasse = d.classeId ? "&c=" + d.classeId : "";
 
     let onglets = "";
@@ -309,19 +318,96 @@ async function pageDashboard(q) {
     return onglets + bandeau + stats + choix + detail;
 }
 
+/** Nombre à la française (virgule décimale). */
+function fnum(n) { return n == null ? "—" : String(n).replace(".", ","); }
+function fcoef(n) { return String(n).replace(".", ","); }
+
+/** Relevé de notes d'un élève (affiché à l'écran et imprimé). `r` vient de l'action « releve ». */
+function htmlReleve(r) {
+    const lignes = r.lignes.length ? r.lignes.map(function (l) {
+        return "<tr><td>" + esc(l.matiere) + "</td><td class='c'>" + esc(fcoef(l.coef)) + "</td><td class='c'>" + (l.note == null ? '<span class="doux">—</span>' : "<b>" + esc(fnum(l.note)) + "</b>") +
+            "</td><td class='c'>" + esc(fnum(l.points)) + "</td></tr>";
+    }).join("") : '<tr><td colspan="4" class="vide">Aucune matière pour cette période.</td></tr>';
+    const rang = r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e") + " / " + r.effectif;
+    const alerte = r.manquantes ? '<p class="releve-note">⚠️ ' + r.manquantes + " note" + (r.manquantes > 1 ? "s" : "") +
+        " pas encore saisie" + (r.manquantes > 1 ? "s" : "") + " : la moyenne est calculée sur les notes déjà enregistrées.</p>" : "";
+    return '<div class="releve"><div class="releve-tete"><div class="ecole">(L.P.M.C.T)</div><h1>RELEVÉ DE NOTES</h1><div class="releve-periode">' + esc(r.session) + "</div></div>" +
+        '<div class="releve-id"><div><span>Élève</span><b>' + esc(r.nom + " " + r.prenom) + "</b></div>" +
+        "<div><span>Né(e) le</span><b>" + esc(r.naiss || "—") + "</b></div>" +
+        "<div><span>Classe</span><b>" + esc(r.classe || "—") + "</b></div>" +
+        "<div><span>Effectif</span><b>" + esc(r.effectif) + "</b></div></div>" +
+        '<table class="releve-table"><thead><tr><th>Matière</th><th class="c">Coef.</th><th class="c">Note / 20</th><th class="c">Points</th></tr></thead><tbody>' + lignes +
+        '</tbody><tfoot><tr><td><b>TOTAL</b></td><td class="c"><b>' + esc(fcoef(r.totalCoefs)) + '</b></td><td></td><td class="c"><b>' + esc(fnum(r.totalPoints)) + "</b></td></tr></tfoot></table>" +
+        '<div class="releve-bilan"><div class="grande"><span>Moyenne générale</span><b class="' + (r.moyenne == null ? "" : r.moyenne >= 10 ? "ok" : "ko") + '">' +
+        (r.moyenne == null ? "—" : esc(fnum(r.moyenne)) + " / 20") + "</b></div>" +
+        "<div><span>Rang</span><b>" + esc(rang) + "</b></div>" +
+        "<div><span>Moyenne de la classe</span><b>" + (r.moyClasse == null ? "—" : esc(fnum(r.moyClasse)) + " / 20") + "</b></div>" +
+        "<div><span>Appréciation</span><b>" + esc(r.appreciation || "—") + "</b></div></div>" + alerte +
+        '<div class="releve-pied"><span>Édité le ' + esc(r.edite) + '</span><span>Le Directeur</span><span>Les parents</span></div></div>';
+}
+
 async function pageEleve(q) {
     const d = await api("espaceEleve", { sessionId: q.get("s") });
     const selecteur = d.sessions.length > 1
         ? '<form data-nav="eleve" class="row"><select name="s">' + options(d.sessions, "id", function (s) { return s.nom; }, d.sessionId) +
           '</select><button class="btn primary small" type="submit">Afficher</button></form>' : "";
-    const lignes = d.notes.length ? d.notes.map(function (n) {
-        return "<tr><td><b>" + esc(n.matiere) + "</b></td><td class='c'>" + esc(n.coef) + "</td><td class='c'>" + badgeNote(n.note) +
-            "</td><td class='r'>" + esc(n.date || "-") + "</td></tr>";
-    }).join("") : '<tr><td colspan="4" class="vide">Aucune note enregistrée pour le moment.</td></tr>';
-    return '<div class="card"><div class="row between" style="margin-bottom:14px"><div><h2 style="border:0;padding:0;margin:0">🎓 ' + esc(d.nom) +
-        ' — Mes notes</h2><p class="doux">Consultation sécurisée de vos résultats académiques.</p></div>' + selecteur + "</div>" +
-        '<div class="table-wrap"><table><thead><tr><th>Matière</th><th class="c">Coefficient</th><th class="c">Note / 20</th><th class="r">Date de saisie</th></tr></thead><tbody>' +
-        lignes + '</tbody></table></div><p class="moyenne">Moyenne pondérée : ' + badgeMoy(d.moyenne) + "</p></div>";
+    const corps = d.releve ? htmlReleve(d.releve) : '<p class="vide">Aucune inscription pour le moment.</p>';
+    return '<div class="card releve-card"><div class="row between no-print" style="margin-bottom:14px"><div><h2 style="border:0;padding:0;margin:0">🎓 ' + esc(d.nom) +
+        ' — Mon relevé de notes</h2><p class="doux">Consultation sécurisée de vos résultats académiques.</p></div><div class="row">' + selecteur +
+        (d.releve ? '<button type="button" class="btn red small" data-click="printReleve">🖨️ Imprimer / PDF</button>' : "") + "</div></div>" + corps + "</div>";
+}
+
+/** Admin : relevés d'une classe (liste + impression de tous les relevés, un par page). */
+async function pageReleves(q) {
+    const d = await api("relevesClasse", { sessionId: q.get("s"), classeId: q.get("c") });
+    const filtre = '<div class="card no-print"><h2>📄 Relevés de notes</h2><form data-nav="rel" class="row end">' +
+        '<div><label>Période</label><select name="s">' + options(d.sessions, "id", function (x) { return x.nom + (x.statut === "ACTIVE" ? " (actuel)" : ""); }, d.sessionId) + "</select></div>" +
+        '<div><label>Classe</label><select name="c" style="min-width:240px"><option value="">-- Choisir la classe --</option>' + optionsClasses(d.classes, d.classeId) + "</select></div>" +
+        '<button class="btn primary" type="submit">Afficher</button></form></div>';
+    let liste = "", impression = "";
+    if (d.classeId) {
+        const suite = "&s=" + encodeURIComponent(d.sessionId);
+        const lignes = d.releves.length ? d.releves.map(function (r, i) {
+            return "<tr><td class='c'>" + (i + 1) + "</td><td><b>🎓 " + esc(r.nom + " " + r.prenom) + "</b></td><td class='c'>" + badgeMoy(r.moyenne) + "</td><td class='c'>" +
+                (r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e")) + "</td><td class='r'><a class='btn blue small' style='text-decoration:none;display:inline-block' href='#/releve?e=" +
+                r.eleveId + suite + "'>📄 Voir / imprimer</a></td></tr>";
+        }).join("") : '<tr><td colspan="5" class="vide">Aucun élève dans cette classe pour cette période.</td></tr>';
+        liste = '<div class="card no-print"><div class="row between" style="margin-bottom:14px"><h2 style="border:0;padding:0;margin:0">🏫 ' + esc(d.classeNom) + " — " + esc(d.sessionNom) + "</h2>" +
+            (d.releves.length ? '<button type="button" class="btn red" data-click="printReleve">🖨️ Imprimer tous les relevés (' + d.releves.length + ")</button>" : "") + "</div>" +
+            '<div class="table-wrap"><table><thead><tr><th class="c">N°</th><th>Élève</th><th class="c">Moyenne</th><th class="c">Rang</th><th class="r">Relevé</th></tr></thead><tbody>' + lignes + "</tbody></table></div></div>";
+        impression = d.releves.map(function (r) { return '<div class="print-only print-bloc">' + htmlReleve(r) + "</div>"; }).join("");
+    }
+    return filtre + liste + impression;
+}
+
+/** Admin : relevé d'un seul élève. */
+async function pageReleve(q) {
+    const d = await api("releve", { eleve: q.get("e"), sessionId: q.get("s") });
+    const retour = "#/releves?s=" + encodeURIComponent(d.sessionId) + (d.classeId ? "&c=" + encodeURIComponent(d.classeId) : "");
+    return '<div class="row between no-print" style="margin-bottom:14px"><a class="btn" style="text-decoration:none" href="' + esc(retour) + '">← Retour aux relevés</a>' +
+        '<button type="button" class="btn red" data-click="printReleve">🖨️ Imprimer / PDF</button></div><div class="card releve-card">' + htmlReleve(d) + "</div>";
+}
+
+/** Super admin : gestion des 2 administrateurs. */
+async function pageAdmins() {
+    const d = await api("adminsList");
+    const liste = d.admins.map(function (a) {
+        return '<div class="item"><form data-act="updAdmin" class="stack"><input type="hidden" name="id" value="' + a.id + '">' +
+            '<div class="row"><input class="grow" name="username" value="' + esc(a.username) + '" required maxlength="50" autocomplete="off">' +
+            '<input class="grow" type="password" name="password" placeholder="Nouveau mot de passe (vide = inchangé)" autocomplete="new-password"></div>' +
+            '<div class="r"><button class="btn blue small" type="submit">Mettre à jour</button></div></form>' +
+            '<form data-act="delAdmin" data-confirm="Supprimer cet administrateur ? Il ne pourra plus se connecter."><input type="hidden" name="id" value="' + a.id +
+            '"><button class="btn red small" type="submit">Supprimer</button></form></div>';
+    }).join("") || '<p class="doux">Aucun administrateur pour le moment.</p>';
+    const ajout = d.admins.length < d.max
+        ? '<h3>Ajouter un administrateur</h3><form data-act="addAdmin" data-reset class="stack"><div class="row"><input class="grow" name="username" placeholder="Identifiant" required maxlength="50" autocomplete="off">' +
+          '<input class="grow" type="password" name="password" placeholder="Mot de passe (8 car. min.)" required minlength="8" autocomplete="new-password"></div>' +
+          '<button class="btn green" type="submit" style="width:100%">Créer l\'administrateur</button></form>'
+        : '<p class="doux">Le maximum de ' + d.max + " administrateurs est atteint : supprimez-en un pour en créer un autre.</p>";
+    return '<div class="card narrow"><h2>🛡️ Administrateurs</h2>' +
+        '<p class="doux">Super admin : <b>' + esc(d.superAdmin) + "</b> (vous). Il a tous les droits et seul il peut gérer les administrateurs. " +
+        "Vous pouvez avoir jusqu'à " + d.max + " administrateurs (" + d.admins.length + "/" + d.max + "), qui gèrent classes, élèves, notes et paiements.</p>" +
+        "<h3>Administrateurs actuels</h3>" + liste + ajout + "</div>";
 }
 
 async function pageClasses() {
@@ -520,6 +606,9 @@ ROOT.addEventListener("submit", async function (ev) {
         } else if (f.dataset.nav === "paie") {
             const cible = "#/paiements?m=" + encodeURIComponent(v.get("m") || "") + "&c=" + encodeURIComponent(v.get("c") || "") + "&f=" + encodeURIComponent(v.get("f") || "");
             if (location.hash === cible) render(); else location.hash = cible;   // même adresse : pas d'événement hashchange
+        } else if (f.dataset.nav === "rel") {
+            const cible = "#/releves?s=" + encodeURIComponent(v.get("s") || "") + "&c=" + encodeURIComponent(v.get("c") || "");
+            if (location.hash === cible) render(); else location.hash = cible;
         } else {
             location.hash = "#/?s=" + encodeURIComponent(v.get("s") || "");
         }
@@ -555,6 +644,7 @@ ROOT.addEventListener("click", async function (ev) {
     const b = ev.target.closest("[data-click]");
     if (!b) return;
     if (b.dataset.click === "print") imprimerClasse();
+    if (b.dataset.click === "printReleve") window.print();
     if (b.dataset.click === "reload") { flash("Liste actualisée."); render(); }
     if (b.dataset.click === "ouvrirTout" || b.dataset.click === "fermerTout") {
         const ouvrir = b.dataset.click === "ouvrirTout";

@@ -96,3 +96,31 @@ td { padding: 12px 16px; border-top: 1px solid #f1f5f9; } tr:hover td { backgrou
 /* Sections Fondamental / Autres classes */
 .section-titre { margin: 18px 0 10px !important; padding: 6px 10px; background: #eff6ff; border-left: 4px solid var(--primaire); color: #1e3a8a !important; border-radius: 4px; }
 .classe-bloc + .section-titre { margin-top: 24px !important; }
+
+/* ===== Relevé de notes ===== */
+.releve { max-width: 780px; margin: 0 auto; color: #0f172a; }
+.releve-tete { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 14px; }
+.releve-tete .ecole { font-weight: 800; letter-spacing: .08em; color: var(--primaire); }
+.releve-tete h1 { margin: 4px 0 2px; font-size: 1.5rem; letter-spacing: .12em; }
+.releve-periode { font-weight: 700; color: #475569; }
+.releve-id { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.releve-id div, .releve-bilan div { background: #f8fafc; border: 1px solid var(--bord); border-radius: 8px; padding: 8px 10px; }
+.releve-id span, .releve-bilan span { display: block; font-size: .68rem; text-transform: uppercase; font-weight: 700; color: var(--doux); letter-spacing: .05em; }
+.releve-id b, .releve-bilan b { font-size: 1rem; }
+.releve-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+.releve-table th, .releve-table td { border: 1px solid #cbd5e1; padding: 7px 10px; }
+.releve-table thead th { background: #1e293b; color: #fff; font-size: .78rem; text-transform: uppercase; }
+.releve-table tfoot td { background: #f1f5f9; }
+.releve-bilan { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.releve-bilan .grande { grid-column: 1 / -1; text-align: center; background: #eff6ff; border-color: #bfdbfe; }
+.releve-bilan .grande b { font-size: 1.6rem; } .releve-bilan b.ok { color: var(--ok); } .releve-bilan b.ko { color: var(--ko); }
+.releve-note { font-size: .8rem; color: #92400e; margin: 10px 0 0; }
+.releve-pied { display: flex; justify-content: space-between; margin-top: 36px; font-size: .85rem; color: #475569; }
+.releve-pied span:nth-child(n+2) { min-width: 150px; text-align: center; border-top: 1px solid #94a3b8; padding-top: 4px; }
+@media print {
+    .releve-card { border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
+    .releve { max-width: none; }
+    .print-only .releve-table th, .print-only .releve-table td, .releve-table th, .releve-table td { border: 1px solid #94a3b8; }
+    .releve-table thead th { background: #e2e8f0 !important; color: #0f172a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .releve, .releve-table tr { break-inside: avoid; page-break-inside: avoid; }
+}
