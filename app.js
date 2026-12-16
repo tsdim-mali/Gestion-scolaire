@@ -141,8 +141,9 @@ function layout(contenu) {
     let nav = "";
     if (S.token && S.user) {
         const role = S.user.role;
-        const marque = role === "SUPER_ADMIN" ? '<a class="brand admin" href="#/">(L.P.M.C.T) · SUPER ADMIN</a>'
-            : role === "ADMIN" ? '<a class="brand admin" href="#/">(L.P.M.C.T)</a>'
+        const nomEc = (S.ecole && S.ecole.nom) ? S.ecole.nom : "GESTION SCOLAIRE";
+        const marque = role === "SUPER_ADMIN" ? '<a class="brand admin" href="#/">' + esc(nomEc) + ' · SUPER ADMIN</a>'
+            : role === "ADMIN" ? '<a class="brand admin" href="#/">' + esc(nomEc) + '</a>'
             : role === "ENSEIGNANT" ? '<a class="brand ens" href="#/">ESPACE ENSEIGNANT</a>'
             : '<a class="brand eleve" href="#/">ESPACE ÉLÈVE</a>';
         const liens = [];
@@ -261,6 +262,7 @@ function pageCompte() {
 
 async function pageDashboard(q) {
     const d = await api("dashboard", { sessionId: q.get("s"), classeId: q.get("c") });
+    if (d.ecole) S.ecole = d.ecole;
     const admin = estAdmin();
     const suffixeClasse = d.classeId ? "&c=" + d.classeId : "";
 
@@ -279,10 +281,13 @@ async function pageDashboard(q) {
         (d.historique ? '<span class="badge" style="background:#f59e0b;color:#1c1917">📄 CONSULTATION HISTORIQUE (ARCHIVE)</span>'
             : '<span class="badge" style="background:#10b981;color:#fff">✍️ SESSION EN COURS DE SAISIE</span>') + "</div>";
 
-    const stats = '<div class="grid3"><div class="card stat"><div class="lib">Nombre de classes</div><div class="val">' + esc(d.stats.classes) + "</div></div>" +
-        '<div class="card stat"><div class="lib">Élèves de la session</div><div class="val">' + esc(d.stats.eleves) + "</div></div>" +
+    const carteTaux = d.estProf ? "" :
         '<div class="card stat"><div class="lib">Taux de réussite (classe choisie)</div><div class="val ok">' +
-        (d.stats.taux == null ? "—" : esc(d.stats.taux) + "%") + "</div></div></div>";
+        (d.stats.taux == null ? "—" : esc(d.stats.taux) + "%") + "</div></div>";
+    const stats = '<div class="' + (d.estProf ? "grid2" : "grid3") + '">' +
+        '<div class="card stat"><div class="lib">Nombre de classes</div><div class="val">' + esc(d.stats.classes) + "</div></div>" +
+        '<div class="card stat"><div class="lib">Élèves de la session</div><div class="val">' + esc(d.stats.eleves) + "</div></div>" +
+        carteTaux + "</div>";
 
     const choix = '<div class="card"><h2>Sélectionner la classe à observer</h2><form data-nav="dash" data-s="' + esc(d.sessionId) + '" class="row">' +
         '<select name="c" style="min-width:260px"><option value="">-- Choisir la classe --</option>' +
@@ -291,12 +296,14 @@ async function pageDashboard(q) {
 
     let detail = "";
     if (d.classeId) {
-        const lignesRang = d.classement.length ? d.classement.map(function (l) {
-            return "<tr><td class='rang'>" + (l.rang == null ? "—" : l.rang + (l.rang === 1 ? "er" : "e")) + "</td><td><b>🎓 " + esc(l.nom) +
-                "</b></td><td class='c'>" + badgeMoy(l.moy) + "</td></tr>";
-        }).join("") : '<tr><td colspan="3" class="vide">Aucun élève dans cette classe pour cette session.</td></tr>';
-        detail += '<div class="card"><h2>📋 Rang et moyennes</h2><div class="table-wrap"><table><thead><tr><th>Rang</th><th>Nom &amp; Prénom</th><th class="c">Moyenne période</th></tr></thead><tbody>' +
-            lignesRang + "</tbody></table></div></div>";
+        if (!d.estProf) {
+            const lignesRang = d.classement.length ? d.classement.map(function (l) {
+                return "<tr><td class='rang'>" + (l.rang == null ? "—" : l.rang + (l.rang === 1 ? "er" : "e")) + "</td><td><b>🎓 " + esc(l.nom) +
+                    "</b></td><td class='c'>" + badgeMoy(l.moy) + "</td></tr>";
+            }).join("") : '<tr><td colspan="3" class="vide">Aucun élève dans cette classe pour cette session.</td></tr>';
+            detail += '<div class="card"><h2>📋 Rang et moyennes</h2><div class="table-wrap"><table><thead><tr><th>Rang</th><th>Nom &amp; Prénom</th><th class="c">Moyenne période</th></tr></thead><tbody>' +
+                lignesRang + "</tbody></table></div></div>";
+        }
 
         let corps;
         if (d.notes.length) {
@@ -331,7 +338,11 @@ function htmlReleve(r) {
     const rang = r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e") + " / " + r.effectif;
     const alerte = r.manquantes ? '<p class="releve-note">⚠️ ' + r.manquantes + " note" + (r.manquantes > 1 ? "s" : "") +
         " pas encore saisie" + (r.manquantes > 1 ? "s" : "") + " : la moyenne est calculée sur les notes déjà enregistrées.</p>" : "";
-    return '<div class="releve"><div class="releve-tete"><div class="ecole">(L.P.M.C.T)</div><h1>RELEVÉ DE NOTES</h1><div class="releve-periode">' + esc(r.session) + "</div></div>" +
+    const ec = r.ecole || { nom: "ÉTABLISSEMENT SCOLAIRE", adresse: "", tel: "", annee: "" };
+    const infosEc = [ec.adresse, ec.tel ? "Tél : " + ec.tel : "", ec.annee ? "Année : " + ec.annee : ""].filter(Boolean).join(" • ");
+    return '<div class="releve"><div class="releve-tete"><div class="ecole">' + esc(ec.nom) + '</div>' +
+        (infosEc ? '<div class="doux" style="font-size:.82rem;margin-top:2px">' + esc(infosEc) + '</div>' : '') +
+        '<h1>RELEVÉ DE NOTES</h1><div class="releve-periode">' + esc(r.session) + "</div></div>" +
         '<div class="releve-id"><div><span>Élève</span><b>' + esc(r.nom + " " + r.prenom) + "</b></div>" +
         "<div><span>Né(e) le</span><b>" + esc(r.naiss || "—") + "</b></div>" +
         "<div><span>Classe</span><b>" + esc(r.classe || "—") + "</b></div>" +
@@ -412,6 +423,15 @@ async function pageAdmins() {
 
 async function pageClasses() {
     const d = await api("adminData");
+    if (d.ecole) S.ecole = d.ecole;
+    const ec = d.ecole || { nom: "", adresse: "", tel: "", annee: "2026-2027" };
+    const blocEcole = '<div class="card"><h2>🏫 Paramètres de l\'établissement (Bulletins &amp; Reçus)</h2>' +
+        '<form data-act="setEcole" class="row end">' +
+        '<div class="grow"><label>Nom de l\'école</label><input name="nomEcole" value="' + esc(ec.nom) + '" required maxlength="120" style="width:100%"></div>' +
+        '<div class="grow"><label>Adresse / Ville</label><input name="adresseEcole" value="' + esc(ec.adresse) + '" placeholder="Ex : Bamako, Mali" maxlength="150" style="width:100%"></div>' +
+        '<div><label>Téléphone</label><input name="telEcole" value="' + esc(ec.tel) + '" placeholder="Ex : +223 70 00 00 00" maxlength="40" style="width:170px"></div>' +
+        '<div><label>Année scolaire</label><input name="anneeScolaire" value="' + esc(ec.annee) + '" placeholder="2026-2027" maxlength="30" style="width:120px"></div>' +
+        '<button class="btn primary" type="submit">💾 Enregistrer</button></form></div>';
     const sessions = d.sessions.map(function (s) {
         const actions = s.statut === "ACTIVE" ? "" :
             '<form data-act="reactivateSession" class="inline"><input type="hidden" name="id" value="' + s.id + '"><button class="btn small" type="submit">♻️ Réactiver</button></form> ' +
@@ -448,7 +468,7 @@ async function pageClasses() {
             '"><button class="btn red small" type="submit">Supprimer</button></form></div>';
     }).join("") || '<p class="doux">Aucun enseignant.</p>';
 
-    return '<div class="card"><h2>📂 Onglets (mois / trimestres)</h2>' +
+    return blocEcole + '<div class="card"><h2>📂 Onglets (mois / trimestres)</h2>' +
         '<form data-act="newSession" data-reset class="row end item"><div class="grow"><label>➕ Créer un nouvel onglet</label><input name="nom" placeholder="Ex : Août 2026, Trimestre 2…" required maxlength="60" style="width:100%"></div>' +
         '<button class="btn amber" type="submit">Initialiser (reconduit élèves &amp; comptes)</button></form>' +
         '<div class="table-wrap"><table><thead><tr><th>Statut</th><th>Nom du dossier</th><th class="r">Actions</th></tr></thead><tbody>' + sessions + "</tbody></table></div></div>" +
@@ -479,7 +499,8 @@ async function pageEleves() {
             '"><form data-act="updEleve" class="row"><input type="hidden" name="id" value="' + e.id + '">' +
             '<input name="nom" value="' + esc(e.nom) + '" required maxlength="100" style="width:130px;text-transform:uppercase;font-weight:700">' +
             '<input name="prenom" value="' + esc(e.prenom) + '" required maxlength="100" style="width:160px">' +
-            '<input name="naiss" value="' + esc(e.naiss) + '" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px">' +
+            '<input name="naiss" value="' + esc(e.naiss) + '" placeholder="JJ/MM/AAAA" maxlength="10" style="width:115px">' +
+            '<input name="telParent" value="' + esc(e.telParent || "") + '" placeholder="Tél. Parent" maxlength="25" style="width:130px">' +
             '<select name="classe" required>' + optionsClasses(d.classes, e.classe) + "</select>" +
             '<button class="btn blue small" type="submit">💾 Modifier</button></form>' +
             '<div class="row between end"><form data-act="setCompteEleve" class="row end grow"><input type="hidden" name="id" value="' + e.id + '">' +
@@ -527,7 +548,8 @@ async function pageEleves() {
         '<button type="button" class="btn red small" data-click="print">🖨️ Imprimer / PDF</button></div></div>' +
         '<form data-act="addEleve" data-reset class="row end item"><div><label>Nom</label><input name="nom" required maxlength="100" style="width:130px;text-transform:uppercase"></div>' +
         '<div><label>Prénom</label><input name="prenom" required maxlength="100" style="width:150px"></div>' +
-        '<div><label>Date de naissance</label><input name="naiss" placeholder="JJ/MM/AAAA" maxlength="10" style="width:120px"></div>' +
+        '<div><label>Date de naissance</label><input name="naiss" placeholder="JJ/MM/AAAA" maxlength="10" style="width:115px"></div>' +
+        '<div><label>Tél. Parent (WhatsApp)</label><input name="telParent" placeholder="Ex : 70000000" maxlength="25" style="width:135px"></div>' +
         '<div><label>Classe</label><select name="classe" required><option value="">-- Choisir --</option>' + optionsClasses(d.classes) + "</select></div>" +
         '<button class="btn amber" type="submit">➕ Inscrire l\'élève</button></form>' + barre + lignes + "</div>" + impression;
 }
@@ -552,6 +574,8 @@ async function pagePaiements(q) {
 
     // Statistiques du mois sur les classes affichées
     let nbPaye = 0, nbPartiel = 0, nbImpaye = 0, total = 0;
+    if (d.ecole) S.ecole = d.ecole;
+    const ecPaie = d.ecole || S.ecole || { nom: "ÉTABLISSEMENT SCOLAIRE", adresse: "", tel: "", annee: "" };
     const ligne = function (e) {
         const p = parEleve[String(e.id)] || {};
         const statut = p.statut || "IMPAYE";
@@ -561,14 +585,25 @@ async function pagePaiements(q) {
             : statut === "PARTIEL" ? '<span class="badge" style="background:#fef3c7;color:#92400e">Partiel</span>'
             : '<span class="badge ko">Impayé</span>';
         const montant = p.montant != null && p.montant !== "" ? p.montant : (statut === "IMPAYE" ? frais : "");
+        const telClean = String(e.telParent || "").replace(/[^0-9]/g, "");
+        const telWa = telClean.length === 8 ? "223" + telClean : telClean;
+        const msgWa = statut === "PAYE"
+            ? "Bonjour, nous confirmons la réception du paiement de la scolarité de " + e.prenom + " " + e.nom + " (" + e.classeNom + ") pour le mois de " + moisEnLettres(mois) + " (" + fcfa(p.montant || 0) + "). Cordialement, " + ecPaie.nom + "."
+            : "Bonjour, sauf erreur de notre part, la scolarité de " + e.prenom + " " + e.nom + " (" + e.classeNom + ") pour le mois de " + moisEnLettres(mois) + " reste en attente de règlement. Merci de régulariser auprès de l'administration. Cordialement, " + ecPaie.nom + ".";
+        const btnWa = telWa
+            ? '<a class="btn small" style="background:#16a34a;color:#fff;text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/' + esc(telWa) + '?text=' + encodeURIComponent(msgWa) + '">💬 WhatsApp</a>'
+            : "";
+        const btnRecu = (statut === "PAYE" || statut === "PARTIEL")
+            ? '<button type="button" class="btn blue small" data-click="recu" data-recu="' + esc(p.recu || "REC-00001") + '" data-eleve="' + esc(e.nom + " " + e.prenom) + '" data-classe="' + esc(e.classeNom) + '" data-mois="' + esc(moisEnLettres(mois)) + '" data-montant="' + esc(p.montant || 0) + '" data-statut="' + esc(statut) + '" data-date="' + esc(p.date || "") + '">🧾 Reçu</button>'
+            : "";
         return '<form data-act="setPaiement" class="row end item"><input type="hidden" name="eleve" value="' + esc(e.id) + '"><input type="hidden" name="mois" value="' + esc(mois) + '">' +
-            '<div class="grow"><b>' + esc(e.nom) + " " + esc(e.prenom) + "</b><br>" + badge + "</div>" +
-            '<div><label>Montant payé</label><input type="number" name="montant" min="0" step="any" value="' + esc(montant) + '" style="width:120px"></div>' +
+            '<div class="grow"><b>' + esc(e.nom) + " " + esc(e.prenom) + "</b>" + (e.telParent ? ' <span class="doux">(' + esc(e.telParent) + ')</span>' : '') + "<br>" + badge + "</div>" +
+            '<div><label>Montant payé</label><input type="number" name="montant" min="0" step="any" value="' + esc(montant) + '" style="width:115px"></div>' +
             '<div><label>Date de paiement</label><input type="date" name="date" value="' + esc(p.date || "") + '"></div>' +
             '<div><label>Statut</label><select name="statut">' + STATUTS_PAIE.map(function (s) {
                 return '<option value="' + s.v + '"' + (s.v === statut ? " selected" : "") + ">" + s.l + "</option>";
             }).join("") + "</select></div>" +
-            '<button class="btn green small" type="submit">💾 Enregistrer</button></form>';
+            '<button class="btn green small" type="submit">💾 Enregistrer</button>' + btnRecu + btnWa + '</form>';
     };
     const blocs = visibles.map(function (c) {
         const liste = d.eleves.filter(function (e) { return e.classe === c.id; });
@@ -644,6 +679,7 @@ ROOT.addEventListener("click", async function (ev) {
     const b = ev.target.closest("[data-click]");
     if (!b) return;
     if (b.dataset.click === "print") imprimerClasse();
+    if (b.dataset.click === "recu") imprimerRecu(b.dataset);
     if (b.dataset.click === "printReleve") window.print();
     if (b.dataset.click === "reload") { flash("Liste actualisée."); render(); }
     if (b.dataset.click === "ouvrirTout" || b.dataset.click === "fermerTout") {
@@ -719,3 +755,35 @@ setInterval(function () {
 
 window.addEventListener("hashchange", render);
 render();
+
+/** Génère et imprime un reçu de paiement officiel format A5/ticket. */
+function imprimerRecu(info) {
+    const ec = S.ecole || { nom: "ÉTABLISSEMENT SCOLAIRE", adresse: "", tel: "", annee: "" };
+    const w = window.open("", "_blank", "width=650,height=700");
+    if (!w) { alert("Autorisez les fenêtres pop-up pour imprimer le reçu."); return; }
+    const libStatut = info.statut === "PAYE" ? "PAYÉ INTÉGRALEMENT" : "PAIEMENT PARTIEL";
+    w.document.write('<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Reçu ' + esc(info.recu) + '</title>' +
+        '<style>body{font-family:system-ui,sans-serif;padding:24px;color:#0f172a;max-width:540px;margin:auto}' +
+        '.box{border:2px solid #1e293b;border-radius:10px;padding:20px}' +
+        '.tete{text-align:center;border-bottom:2px dashed #94a3b8;padding-bottom:12px;margin-bottom:16px}' +
+        '.tete h1{margin:4px 0;font-size:18px;text-transform:uppercase}.tete p{margin:2px 0;font-size:12px;color:#475569}' +
+        '.num{display:flex;justify-content:space-between;font-weight:700;background:#f1f5f9;padding:8px 12px;border-radius:6px;margin-bottom:14px;font-size:13px}' +
+        '.lig{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #e2e8f0;font-size:14px}' +
+        '.total{margin-top:14px;padding:12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;text-align:center;font-size:18px;font-weight:800;color:#065f46}' +
+        '.pied{display:flex;justify-content:space-between;margin-top:36px;font-size:12px;color:#475569}' +
+        '.pied span{border-top:1px solid #94a3b8;padding-top:4px;min-width:140px;text-align:center}' +
+        '@media print{body{padding:0}}</style></head><body><div class="box">' +
+        '<div class="tete"><h1>' + esc(ec.nom) + '</h1>' +
+        (ec.adresse || ec.tel ? '<p>' + esc([ec.adresse, ec.tel].filter(Boolean).join(" • ")) + '</p>' : '') +
+        (ec.annee ? '<p>Année scolaire : ' + esc(ec.annee) + '</p>' : '') +
+        '<h2 style="margin:10px 0 0;font-size:15px;letter-spacing:.08em">REÇU DE PAIEMENT SCOLARITÉ</h2></div>' +
+        '<div class="num"><span>N° : ' + esc(info.recu) + '</span><span>Date : ' + esc(info.date || "—") + '</span></div>' +
+        '<div class="lig"><span>Élève :</span><b>' + esc(info.eleve) + '</b></div>' +
+        '<div class="lig"><span>Classe :</span><b>' + esc(info.classe) + '</b></div>' +
+        '<div class="lig"><span>Période / Mois :</span><b>' + esc(info.mois) + '</b></div>' +
+        '<div class="lig"><span>Statut :</span><b>' + esc(libStatut) + '</b></div>' +
+        '<div class="total">Montant versé : ' + esc(fcfa(info.montant)) + '</div>' +
+        '<div class="pied"><span>Signature Parent / Élève</span><span>Cachet &amp; Signature Comptable</span></div>' +
+        '</div><script>window.onload=function(){window.print();};<\/script></body></html>');
+    w.document.close();
+}
