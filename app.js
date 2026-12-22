@@ -166,13 +166,13 @@ function layout(contenu) {
 // ---------------------------------------------------------------------
 // Petits composants
 // ---------------------------------------------------------------------
-function badgeMoy(m) {
+function badgeMoy(m, dix) {
     if (m == null) return '<span class="badge muted">Pas de note</span>';
-    return '<span class="badge ' + (m >= 10 ? "ok" : "ko") + '">' + esc(m) + " / 20</span>";
+    return '<span class="badge ' + (m >= 10 ? "ok" : "ko") + '">' + esc(bareme(m, dix)) + (dix ? " / 10" : " / 20") + "</span>";
 }
-function badgeNote(n) {
+function badgeNote(n, dix) {
     if (n == null) return '<span class="doux">—</span>';
-    return '<span class="badge ' + (n >= 10 ? "ok" : "ko") + '">' + esc(n) + "</span>";
+    return '<span class="badge ' + (n >= 10 ? "ok" : "ko") + '">' + esc(bareme(n, dix)) + "</span>";
 }
 function options(liste, valeur, libelle, choisie) {
     return liste.map(function (x) {
@@ -205,6 +205,18 @@ function separerClasses(classes) {
     const autres = classes.filter(function (c) { return !estFondamental(c); });
     return { fonda: fonda, autres: autres };
 }
+// Barème : de Jardin à la 6ème année, notes et moyennes sur /10.
+// Le serveur continue d'enregistrer et de calculer sur /20 : on convertit à l'affichage et à la saisie.
+function classeSurDix(c) {
+    if (!c) return false;
+    const n = ordreFonda(c);
+    return n >= 0 && n <= 6;
+}
+/** Valeur /20 du serveur convertie dans le barème de la classe (2 décimales). */
+function bareme(v, dix) {
+    return v == null || v === "" || !dix ? v : Math.round(Number(v) * 50) / 100;
+}
+
 const TITRE_FONDA = "🧒 Fondamental (Jardin à 9ème année)";
 const TITRE_AUTRES = "🎓 Autres classes";
 
@@ -296,10 +308,11 @@ async function pageDashboard(q) {
 
     let detail = "";
     if (d.classeId) {
+        const dix = classeSurDix(d.classes.find(function (c) { return String(c.id) === String(d.classeId); }));
         if (!d.estProf) {
             const lignesRang = d.classement.length ? d.classement.map(function (l) {
                 return "<tr><td class='rang'>" + (l.rang == null ? "—" : l.rang + (l.rang === 1 ? "er" : "e")) + "</td><td><b>🎓 " + esc(l.nom) +
-                    "</b></td><td class='c'>" + badgeMoy(l.moy) + "</td></tr>";
+                    "</b></td><td class='c'>" + badgeMoy(l.moy, dix) + "</td></tr>";
             }).join("") : '<tr><td colspan="3" class="vide">Aucun élève dans cette classe pour cette session.</td></tr>';
             detail += '<div class="card"><h2>📋 Rang et moyennes</h2><div class="table-wrap"><table><thead><tr><th>Rang</th><th>Nom &amp; Prénom</th><th class="c">Moyenne période</th></tr></thead><tbody>' +
                 lignesRang + "</tbody></table></div></div>";
@@ -311,11 +324,12 @@ async function pageDashboard(q) {
                 d.notes.map(function (n) {
                     const saisie = d.peutModifier
                         ? '<form data-act="setNote" class="inline"><input type="hidden" name="id" value="' + n.id + '">' +
-                          '<input type="number" name="valeur" step="0.01" min="0" max="20" value="' + (n.note == null ? "" : esc(n.note)) + '">' +
+                          (dix ? '<input type="hidden" name="surDix" value="1">' : "") +
+                          '<input type="number" name="valeur" step="0.01" min="0" max="' + (dix ? 10 : 20) + '" value="' + (n.note == null ? "" : esc(bareme(n.note, dix))) + '">' +
                           '<button class="btn green small" type="submit">Enregistrer</button></form>'
                         : '<span class="doux">🔒 Archive</span>';
                     return "<tr><td><b>" + esc(n.eleve) + "</b></td><td>" + esc(n.matiere) + ' <span class="doux">(Coef ' + esc(n.coef) + ")</span></td><td class='c'>" +
-                        badgeNote(n.note) + "</td><td class='r'>" + saisie + "</td></tr>";
+                        badgeNote(n.note, dix) + "</td><td class='r'>" + saisie + "</td></tr>";
                 }).join("") + "</tbody></table></div>";
         } else {
             corps = '<div class="vide">Aucune donnée d\'évaluation pour cette classe dans cet onglet.</div>';
@@ -330,10 +344,12 @@ function fnum(n) { return n == null ? "—" : String(n).replace(".", ","); }
 function fcoef(n) { return String(n).replace(".", ","); }
 
 /** Relevé de notes d'un élève (affiché à l'écran et imprimé). `r` vient de l'action « releve ». */
-function htmlReleve(r) {
+function htmlReleve(r, dix) {
+    if (dix === undefined) dix = classeSurDix({ nom: r.classe, niveau: r.niveau });
+    const sur = dix ? " / 10" : " / 20";
     const lignes = r.lignes.length ? r.lignes.map(function (l) {
-        return "<tr><td>" + esc(l.matiere) + "</td><td class='c'>" + esc(fcoef(l.coef)) + "</td><td class='c'>" + (l.note == null ? '<span class="doux">—</span>' : "<b>" + esc(fnum(l.note)) + "</b>") +
-            "</td><td class='c'>" + esc(fnum(l.points)) + "</td></tr>";
+        return "<tr><td>" + esc(l.matiere) + "</td><td class='c'>" + esc(fcoef(l.coef)) + "</td><td class='c'>" + (l.note == null ? '<span class="doux">—</span>' : "<b>" + esc(fnum(bareme(l.note, dix))) + "</b>") +
+            "</td><td class='c'>" + esc(fnum(bareme(l.points, dix))) + "</td></tr>";
     }).join("") : '<tr><td colspan="4" class="vide">Aucune matière pour cette période.</td></tr>';
     const rang = r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e") + " / " + r.effectif;
     const alerte = r.manquantes ? '<p class="releve-note">⚠️ ' + r.manquantes + " note" + (r.manquantes > 1 ? "s" : "") +
@@ -347,12 +363,12 @@ function htmlReleve(r) {
         "<div><span>Né(e) le</span><b>" + esc(r.naiss || "—") + "</b></div>" +
         "<div><span>Classe</span><b>" + esc(r.classe || "—") + "</b></div>" +
         "<div><span>Effectif</span><b>" + esc(r.effectif) + "</b></div></div>" +
-        '<table class="releve-table"><thead><tr><th>Matière</th><th class="c">Coef.</th><th class="c">Note / 20</th><th class="c">Points</th></tr></thead><tbody>' + lignes +
-        '</tbody><tfoot><tr><td><b>TOTAL</b></td><td class="c"><b>' + esc(fcoef(r.totalCoefs)) + '</b></td><td></td><td class="c"><b>' + esc(fnum(r.totalPoints)) + "</b></td></tr></tfoot></table>" +
+        '<table class="releve-table"><thead><tr><th>Matière</th><th class="c">Coef.</th><th class="c">Note' + sur + '</th><th class="c">Points</th></tr></thead><tbody>' + lignes +
+        '</tbody><tfoot><tr><td><b>TOTAL</b></td><td class="c"><b>' + esc(fcoef(r.totalCoefs)) + '</b></td><td></td><td class="c"><b>' + esc(fnum(bareme(r.totalPoints, dix))) + "</b></td></tr></tfoot></table>" +
         '<div class="releve-bilan"><div class="grande"><span>Moyenne générale</span><b class="' + (r.moyenne == null ? "" : r.moyenne >= 10 ? "ok" : "ko") + '">' +
-        (r.moyenne == null ? "—" : esc(fnum(r.moyenne)) + " / 20") + "</b></div>" +
+        (r.moyenne == null ? "—" : esc(fnum(bareme(r.moyenne, dix))) + sur) + "</b></div>" +
         "<div><span>Rang</span><b>" + esc(rang) + "</b></div>" +
-        "<div><span>Moyenne de la classe</span><b>" + (r.moyClasse == null ? "—" : esc(fnum(r.moyClasse)) + " / 20") + "</b></div>" +
+        "<div><span>Moyenne de la classe</span><b>" + (r.moyClasse == null ? "—" : esc(fnum(bareme(r.moyClasse, dix))) + sur) + "</b></div>" +
         "<div><span>Appréciation</span><b>" + esc(r.appreciation || "—") + "</b></div></div>" + alerte +
         '<div class="releve-pied"><span>Édité le ' + esc(r.edite) + '</span><span>Le Directeur</span><span>Les parents</span></div></div>';
 }
@@ -377,16 +393,18 @@ async function pageReleves(q) {
         '<button class="btn primary" type="submit">Afficher</button></form></div>';
     let liste = "", impression = "";
     if (d.classeId) {
+        const classe = d.classes.find(function (c) { return String(c.id) === String(d.classeId); });
+        const dix = classeSurDix(classe);
         const suite = "&s=" + encodeURIComponent(d.sessionId);
         const lignes = d.releves.length ? d.releves.map(function (r, i) {
-            return "<tr><td class='c'>" + (i + 1) + "</td><td><b>🎓 " + esc(r.nom + " " + r.prenom) + "</b></td><td class='c'>" + badgeMoy(r.moyenne) + "</td><td class='c'>" +
+            return "<tr><td class='c'>" + (i + 1) + "</td><td><b>🎓 " + esc(r.nom + " " + r.prenom) + "</b></td><td class='c'>" + badgeMoy(r.moyenne, dix) + "</td><td class='c'>" +
                 (r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e")) + "</td><td class='r'><a class='btn blue small' style='text-decoration:none;display:inline-block' href='#/releve?e=" +
                 r.eleveId + suite + "'>📄 Voir / imprimer</a></td></tr>";
         }).join("") : '<tr><td colspan="5" class="vide">Aucun élève dans cette classe pour cette période.</td></tr>';
         liste = '<div class="card no-print"><div class="row between" style="margin-bottom:14px"><h2 style="border:0;padding:0;margin:0">🏫 ' + esc(d.classeNom) + " — " + esc(d.sessionNom) + "</h2>" +
             (d.releves.length ? '<button type="button" class="btn red" data-click="printReleve">🖨️ Imprimer tous les relevés (' + d.releves.length + ")</button>" : "") + "</div>" +
             '<div class="table-wrap"><table><thead><tr><th class="c">N°</th><th>Élève</th><th class="c">Moyenne</th><th class="c">Rang</th><th class="r">Relevé</th></tr></thead><tbody>' + lignes + "</tbody></table></div></div>";
-        impression = d.releves.map(function (r) { return '<div class="print-only print-bloc">' + htmlReleve(r) + "</div>"; }).join("");
+        impression = d.releves.map(function (r) { return '<div class="print-only print-bloc">' + htmlReleve(r, dix) + "</div>"; }).join("");
     }
     return filtre + liste + impression;
 }
@@ -395,8 +413,13 @@ async function pageReleves(q) {
 async function pageReleve(q) {
     const d = await api("releve", { eleve: q.get("e"), sessionId: q.get("s") });
     const retour = "#/releves?s=" + encodeURIComponent(d.sessionId) + (d.classeId ? "&c=" + encodeURIComponent(d.classeId) : "");
+    let dix;
+    if (d.classeId) {
+        const liste = await api("relevesClasse", { sessionId: d.sessionId, classeId: d.classeId });
+        dix = classeSurDix(liste.classes.find(function (c) { return String(c.id) === String(d.classeId); }));
+    }
     return '<div class="row between no-print" style="margin-bottom:14px"><a class="btn" style="text-decoration:none" href="' + esc(retour) + '">← Retour aux relevés</a>' +
-        '<button type="button" class="btn red" data-click="printReleve">🖨️ Imprimer / PDF</button></div><div class="card releve-card">' + htmlReleve(d) + "</div>";
+        '<button type="button" class="btn red" data-click="printReleve">🖨️ Imprimer / PDF</button></div><div class="card releve-card">' + htmlReleve(d, dix) + "</div>";
 }
 
 /** Super admin : gestion des 2 administrateurs. */
@@ -654,6 +677,10 @@ ROOT.addEventListener("submit", async function (ev) {
     if (!act) return;
     if (f.dataset.confirm && !confirm(f.dataset.confirm)) return;
     const params = Object.fromEntries(new FormData(f));
+    if (params.surDix) {          // note saisie sur /10 : envoyée au serveur sur /20
+        if (params.valeur !== "") params.valeur = String(Math.round(Number(params.valeur) * 200) / 100);
+        delete params.surDix;
+    }
     const bouton = f.querySelector("button[type=submit]");
     if (bouton) bouton.disabled = true;
     try {
