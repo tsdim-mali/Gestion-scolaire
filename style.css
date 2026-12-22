@@ -124,3 +124,10 @@ td { padding: 12px 16px; border-top: 1px solid #f1f5f9; } tr:hover td { backgrou
     .releve-table thead th { background: #e2e8f0 !important; color: #0f172a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .releve, .releve-table tr { break-inside: avoid; page-break-inside: avoid; }
 }
+
+/* Présentation : tableaux plus lisibles */
+tbody tr:nth-child(even) td { background: rgba(100, 116, 139, .07); }
+tbody tr:hover td { background: rgba(59, 130, 246, .12); }
+.card { box-shadow: 0 2px 10px rgba(15, 23, 42, .07); }
+.releve-table th, .releve-table td { border: 1px solid #cbd5e1; }
+@media print { .card { box-shadow: none; } }

@@ -87,6 +87,7 @@ async function render() {
         else if (r.path === "/classes" && adm) html = await pageClasses();
         else if (r.path === "/eleves" && adm) html = await pageEleves();
         else if (r.path === "/releves" && adm) html = await pageReleves(r.q);
+        else if (r.path === "/annuel" && adm) html = await pageAnnuel(r.q);
         else if (r.path === "/releve" && adm) html = await pageReleve(r.q);
         else if (r.path === "/paiements" && adm) html = await pagePaiements(r.q);
         else if (role === "ELEVE") html = await pageEleve(r.q);
@@ -154,6 +155,7 @@ function layout(contenu) {
             liens.push('<a href="#/releves">📄 Relevés de notes</a>');
             liens.push('<a href="#/paiements">💰 Paiements</a>');
         }
+        if (estAdmin()) liens.push('<a href="#/annuel">📊 Annuel &amp; Export</a>');
         if (role === "SUPER_ADMIN") liens.push('<a href="#/admins">🛡️ Administrateurs</a>');
         nav = '<nav class="nav"><div class="nav-in">' + marque + '<div class="nav-links">' + liens.join("") +
             '<a class="user" href="#/compte">' + esc(S.user.username) + "</a>" +
@@ -664,6 +666,9 @@ ROOT.addEventListener("submit", async function (ev) {
         } else if (f.dataset.nav === "paie") {
             const cible = "#/paiements?m=" + encodeURIComponent(v.get("m") || "") + "&c=" + encodeURIComponent(v.get("c") || "") + "&f=" + encodeURIComponent(v.get("f") || "");
             if (location.hash === cible) render(); else location.hash = cible;   // même adresse : pas d'événement hashchange
+        } else if (f.dataset.nav === "an") {
+            const cible = "#/annuel?c=" + encodeURIComponent(v.get("c") || "");
+            if (location.hash === cible) render(); else location.hash = cible;
         } else if (f.dataset.nav === "rel") {
             const cible = "#/releves?s=" + encodeURIComponent(v.get("s") || "") + "&c=" + encodeURIComponent(v.get("c") || "");
             if (location.hash === cible) render(); else location.hash = cible;
@@ -707,7 +712,9 @@ ROOT.addEventListener("click", async function (ev) {
     if (!b) return;
     if (b.dataset.click === "print") imprimerClasse();
     if (b.dataset.click === "recu") imprimerRecu(b.dataset);
-    if (b.dataset.click === "printReleve") window.print();
+    if (b.dataset.click === "printReleve" || b.dataset.click === "printAnnuel") window.print();
+    if (b.dataset.click === "csvAnnuel" && S.annuel) telechargerCsv("moyennes_annuelles", S.annuel);
+    if (b.dataset.click === "sauvegarde") sauvegarder(b);
     if (b.dataset.click === "reload") { flash("Liste actualisée."); render(); }
     if (b.dataset.click === "ouvrirTout" || b.dataset.click === "fermerTout") {
         const ouvrir = b.dataset.click === "ouvrirTout";
@@ -813,4 +820,90 @@ function imprimerRecu(info) {
         '<div class="pied"><span>Signature Parent / Élève</span><span>Cachet &amp; Signature Comptable</span></div>' +
         '</div><script>window.onload=function(){window.print();};<\/script></body></html>');
     w.document.close();
+}
+
+// ---------------------------------------------------------------------
+// Moyenne annuelle et export
+// ---------------------------------------------------------------------
+async function pageAnnuel(q) {
+    const base = await api("relevesClasse", { sessionId: null, classeId: q.get("c") });
+    let html = '<div class="card no-print"><h2>📊 Moyenne annuelle</h2><form data-nav="an" class="row end"><div><label>Classe</label><select name="c" style="min-width:240px"><option value="">-- Choisir la classe --</option>' +
+        optionsClasses(base.classes, base.classeId) + '</select></div><button class="btn primary" type="submit">Afficher</button></form></div>' +
+        '<div class="card no-print"><h2>💾 Sauvegarde</h2><p class="doux">Toutes les notes de toutes les classes et périodes, dans un fichier qui s\'ouvre avec Excel.</p>' +
+        '<button type="button" class="btn blue" data-click="sauvegarde">Télécharger la sauvegarde</button></div>';
+    S.annuel = null;
+    if (!q.get("c")) return html;
+
+    const classe = base.classes.find(function (c) { return String(c.id) === String(base.classeId); });
+    const dix = classeSurDix(classe), sur = dix ? 10 : 20;
+    const periodes = await Promise.all(base.sessions.map(function (x) {
+        return api("relevesClasse", { sessionId: x.id, classeId: base.classeId });
+    }));
+    const eleves = new Map();
+    periodes.forEach(function (p, i) {
+        p.releves.forEach(function (x) {
+            if (!eleves.has(x.eleveId)) eleves.set(x.eleveId, { nom: x.nom + " " + x.prenom, moys: base.sessions.map(function () { return null; }) });
+            eleves.get(x.eleveId).moys[i] = x.moyenne;
+        });
+    });
+    const liste = Array.from(eleves.values());
+    liste.forEach(function (e) {
+        const n = e.moys.filter(function (m) { return m != null; }).map(Number);
+        e.an = n.length ? Math.round(n.reduce(function (a, b) { return a + b; }, 0) / n.length * 100) / 100 : null;
+    });
+    liste.sort(function (a, b) { return (b.an == null ? -1 : b.an) - (a.an == null ? -1 : a.an); });
+    liste.forEach(function (e, i) {
+        e.rang = e.an == null ? null : i && liste[i - 1].an === e.an ? liste[i - 1].rang : i + 1;
+    });
+    const val = function (m) { return m == null ? "—" : fnum(bareme(m, dix)); };
+    const titres = ["Rang", "Élève"].concat(base.sessions.map(function (x) { return x.nom; }), ["Annuelle /" + sur, "Résultat"]);
+    const lignes = liste.map(function (e) {
+        return [e.rang == null ? "—" : e.rang, e.nom].concat(e.moys.map(val), [val(e.an), e.an == null ? "—" : e.an >= 10 ? "Admis(e)" : "Non admis(e)"]);
+    });
+    S.annuel = [titres].concat(lignes);
+    const tr = function (cellules, t) { return "<tr>" + cellules.map(function (c) { return "<" + t + ">" + esc(c) + "</" + t + ">"; }).join("") + "</tr>"; };
+    return html + '<div class="card"><h2>' + esc(classe.nom) + " — moyennes sur /" + sur + '</h2><div class="table-wrap"><table><thead>' + tr(titres, "th") + "</thead><tbody>" +
+        lignes.map(function (l) { return tr(l, "td"); }).join("") + '</tbody></table></div><p class="doux">Moyenne simple des périodes qui ont des notes. « Admis(e) » à partir de ' + sur / 2 + '.</p>' +
+        '<div class="row no-print"><button type="button" class="btn green" data-click="csvAnnuel">Exporter (Excel)</button><button type="button" class="btn red" data-click="printAnnuel">Imprimer / PDF</button></div></div>';
+}
+
+function telechargerCsv(nom, lignes) {
+    const texte = lignes.map(function (l) {
+        return l.map(function (v) {
+            let t = String(v == null ? "" : v);
+            if (/^[=+\-@]/.test(t)) t = "'" + t;          // empêche Excel d'exécuter une formule
+            return '"' + t.replace(/"/g, '""') + '"';
+        }).join(";");
+    }).join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + texte], { type: "text/csv;charset=utf-8" }));
+    a.download = nom + "_" + new Date().toISOString().slice(0, 10) + ".csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+async function sauvegarder(bouton) {
+    bouton.disabled = true;
+    bouton.textContent = "Préparation…";
+    try {
+        const base = await api("relevesClasse", { sessionId: null, classeId: null });
+        const lignes = [["Période", "Classe", "Nom", "Prénom", "Naissance", "Matière", "Coef", "Note", "Barème"]];
+        for (const session of base.sessions) {
+            for (const c of base.classes) {
+                const d = await api("relevesClasse", { sessionId: session.id, classeId: c.id });
+                const dix = classeSurDix(c);
+                d.releves.forEach(function (x) {
+                    x.lignes.forEach(function (l) {
+                        lignes.push([session.nom, c.nom, x.nom, x.prenom, x.naiss, l.matiere, fcoef(l.coef),
+                            l.note == null ? "" : fnum(bareme(l.note, dix)), dix ? 10 : 20]);
+                    });
+                });
+            }
+        }
+        telechargerCsv("sauvegarde_notes", lignes);
+        bouton.textContent = "Sauvegarde téléchargée";
+    } catch (e) {
+        bouton.textContent = "Échec : " + e.message;
+    }
+    bouton.disabled = false;
 }
