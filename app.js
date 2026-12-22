@@ -358,7 +358,7 @@ async function pageDashboard(q) {
                           '<input type="number" name="valeur" step="0.05" min="0" max="' + sur + '" value="' + (n.note == null ? "" : esc(convNote(n.note, sur))) + '">' +
                           '<button class="btn green small" type="submit">Enregistrer</button></form>'
                         : '<span class="doux">🔒 Archive</span>';
-                    return "<tr><td><b>" + esc(n.eleve) + "</b></td><td>" + esc(n.matiere) + ' <span class="doux">(Coef ' + esc(n.coef) + ")</span></td><td class='c'>" +
+                    return "<tr><td><b>" + esc(n.eleve) + "</b></td><td>" + esc(n.matiere) + (niveauDe(classe) >= 0 ? ' <span class="doux">(Coef ' + esc(n.coef) + ")</span>" : "") + "</td><td class='c'>" +
                         badgeNote(n.note, sur) + "</td><td class='r'>" + saisie + "</td></tr>";
                 }).join("") + "</tbody></table></div>";
         } else {
@@ -378,10 +378,10 @@ function htmlReleve(r) {
     const max = bareme(r.classe, r.ecole);
     const fonda = niveauDe(r.classe) >= 0;
     const lignes = r.lignes.length ? r.lignes.map(function (l) {
-        return "<tr><td>" + esc(l.matiere) + "</td><td class='c'>" + esc(fcoef(l.coef)) + "</td><td class='c'>" + (l.note == null ? '<span class="doux">—</span>' : "<b>" + esc(fnum(convNote(l.note, noteMax(l.coef, r.classe)))) + "</b>") +
+        return "<tr><td>" + esc(l.matiere) + "</td>" + (fonda ? "<td class='c'>" + esc(fcoef(l.coef)) + "</td>" : "") + "<td class='c'>" + (l.note == null ? '<span class="doux">—</span>' : "<b>" + esc(fnum(convNote(l.note, noteMax(l.coef, r.classe)))) + "</b>") +
             (fonda ? " / " + esc(fnum(noteMax(l.coef, r.classe))) : "") +
-            "</td>" + (fonda ? "" : "<td class='c'>" + esc(fnum(l.points)) + "</td>") + "</tr>";
-    }).join("") : '<tr><td colspan="' + (fonda ? 3 : 4) + '" class="vide">Aucune matière pour cette période.</td></tr>';
+            "</td></tr>";
+    }).join("") : '<tr><td colspan="' + (fonda ? 3 : 2) + '" class="vide">Aucune matière pour cette période.</td></tr>';
     const rang = r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e") + " / " + r.effectif;
     const alerte = r.manquantes ? '<p class="releve-note">⚠️ ' + r.manquantes + " note" + (r.manquantes > 1 ? "s" : "") +
         " pas encore saisie" + (r.manquantes > 1 ? "s" : "") + " : la moyenne est calculée sur les notes déjà enregistrées.</p>" : "";
@@ -394,10 +394,10 @@ function htmlReleve(r) {
         "<div><span>Né(e) le</span><b>" + esc(r.naiss || "—") + "</b></div>" +
         "<div><span>Classe</span><b>" + esc(r.classe || "—") + "</b></div>" +
         "<div><span>Effectif</span><b>" + esc(r.effectif) + "</b></div></div>" +
-        '<table class="releve-table"><thead><tr><th>Matière</th><th class="c">Coef.</th><th class="c">' + (fonda ? 'Note</th>' : 'Note / 20</th><th class="c">Points</th>') + '</tr></thead><tbody>' + lignes +
-        '</tbody><tfoot><tr><td><b>TOTAL</b></td><td class="c"><b>' + esc(fcoef(r.totalCoefs)) + '</b></td>' +
-        (fonda ? '<td class="c"><b>' + esc(fnum(conv(r.totalPoints, 10))) + " / " + esc(fnum(noteMax(r.totalCoefs, r.classe))) + "</b></td>"
-            : '<td></td><td class="c"><b>' + esc(fnum(r.totalPoints)) + "</b></td>") + "</tr></tfoot></table>" +
+        '<table class="releve-table"><thead><tr><th>Matière</th>' + (fonda ? '<th class="c">Coef.</th><th class="c">Note</th>' : '<th class="c">Note / 20</th>') + '</tr></thead><tbody>' + lignes +
+        '</tbody>' +
+        (fonda ? '<tfoot><tr><td><b>TOTAL</b></td><td class="c"><b>' + esc(fcoef(r.totalCoefs)) + '</b></td><td class="c"><b>' +
+            esc(fnum(conv(r.totalPoints, 10))) + " / " + esc(fnum(noteMax(r.totalCoefs, r.classe))) + "</b></td></tr></tfoot>" : "") + "</table>" +
         '<div class="releve-bilan"><div class="grande"><span>Moyenne générale</span><b class="' + (r.moyenne == null ? "" : r.moyenne >= 10 ? "ok" : "ko") + '">' +
         (r.moyenne == null ? "—" : esc(fnum(conv(r.moyenne, max))) + " / " + max) + "</b></div>" +
         "<div><span>Rang</span><b>" + esc(rang) + "</b></div>" +
@@ -503,11 +503,13 @@ async function pageClasses() {
     const classes = sectionsClasses(d.classes, itemClasse, '<p class="doux">Aucune classe.</p>');
 
     const cours = d.cours.map(function (c) {
+        const cl = d.classes.find(function (x) { return x.nom === c.classe; }) || c.classe;
+        const avecCoef = niveauDe(cl) >= 0;
         return '<div class="item"><form data-act="updCours" class="row"><input type="hidden" name="id" value="' + c.id + '">' +
             '<div class="grow doux"><b>' + esc(c.classe) + "</b><br>Prof : " + esc(c.prof) + "</div>" +
             '<input name="matiere" value="' + esc(c.matiere) + '" required maxlength="100" style="width:150px">' +
-            '<input type="number" name="coef" value="' + esc(c.coef) + '" min="1" max="20" required style="width:70px" title="Coefficient">' +
-            (niveauDe(c.classe) >= 0 ? '<span class="doux">note / ' + esc(noteMax(c.coef, c.classe)) + "</span>" : "") +
+            '<input type="' + (avecCoef ? "number" : "hidden") + '" name="coef" value="' + esc(c.coef) + '" min="1" max="20" required style="width:70px" title="Coefficient">' +
+            (avecCoef ? '<span class="doux">note / ' + esc(noteMax(c.coef, cl)) + "</span>" : "") +
             '<button class="btn blue small" type="submit">💾</button></form>' +
             '<form data-act="delCours" data-confirm="Supprimer ce cours et toutes ses notes ?" class="r"><input type="hidden" name="id" value="' + c.id +
             '"><button class="btn red small" type="submit">Supprimer le cours</button></form></div>';
@@ -541,9 +543,9 @@ async function pageClasses() {
         '<button class="btn green" type="submit" style="width:100%">Enregistrer l\'enseignant</button></form>' +
         "<h3>Professeurs actuels</h3><div class='scroll'>" + profs + "</div>" +
         '<h3>Assigner un cours à une classe</h3><form data-act="addCours" data-reset class="stack">' +
-        '<select name="classe" required><option value="">-- Choisir la classe --</option>' + options(d.classes, "id", function (c) { return c.nom; }) + "</select>" +
+        '<select name="classe" required><option value="">-- Choisir la classe --</option>' + d.classes.map(function (c) { return '<option value="' + esc(c.id) + '" data-fonda="' + (niveauDe(c) >= 0 ? 1 : 0) + '">' + esc(c.nom) + "</option>"; }).join("") + "</select>" +
         '<select name="ens" required><option value="">-- Choisir l\'enseignant --</option>' + options(d.enseignants, "id", function (e) { return e.prenom + " " + e.nom + " (" + e.matiere + ")"; }) + "</select>" +
-        '<input name="matiere" placeholder="Intitulé du cours" required maxlength="100"><input type="number" name="coef" value="1" min="1" max="20" required>' +
+        '<input name="matiere" placeholder="Intitulé du cours" required maxlength="100"><input type="number" name="coef" value="1" min="1" max="20" required hidden title="Coefficient">' +
         '<button class="btn blue" type="submit" style="width:100%">Lier le cours</button></form></div></div>';
 }
 
@@ -855,3 +857,12 @@ function imprimerRecu(info) {
         '</div><script>window.onload=function(){window.print();};<\/script></body></html>');
     w.document.close();
 }
+
+// Coefficient demandé seulement pour les classes du fondamental (1 sinon).
+ROOT.addEventListener("change", function (ev) {
+    const sel = ev.target;
+    if (sel.name !== "classe" || !sel.form || sel.form.dataset.act !== "addCours") return;
+    const champ = sel.form.elements.coef;
+    champ.hidden = sel.options[sel.selectedIndex].dataset.fonda !== "1";
+    if (champ.hidden) champ.value = "1";
+});
