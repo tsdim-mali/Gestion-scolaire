@@ -371,7 +371,8 @@ function htmlReleve(r, dix) {
         (r.moyenne == null ? "—" : esc(fnum(bareme(r.moyenne, dix))) + sur) + "</b></div>" +
         "<div><span>Rang</span><b>" + esc(rang) + "</b></div>" +
         "<div><span>Moyenne de la classe</span><b>" + (r.moyClasse == null ? "—" : esc(fnum(bareme(r.moyClasse, dix))) + sur) + "</b></div>" +
-        "<div><span>Appréciation</span><b>" + esc(r.appreciation || "—") + "</b></div></div>" + alerte +
+        "<div><span>Appréciation</span><b>" + esc(r.appreciation || "—") + "</b></div></div>" +
+        (r.absences === undefined ? "" : '<p class="releve-note">Absences : <b>' + esc(r.absences) + "</b> — Retards : <b>" + esc(r.retards) + "</b></p>") + alerte +
         '<div class="releve-pied"><span>Édité le ' + esc(r.edite) + '</span><span>Le Directeur</span><span>Les parents</span></div></div>';
 }
 
@@ -401,11 +402,14 @@ async function pageReleves(q) {
         const lignes = d.releves.length ? d.releves.map(function (r, i) {
             return "<tr><td class='c'>" + (i + 1) + "</td><td><b>🎓 " + esc(r.nom + " " + r.prenom) + "</b></td><td class='c'>" + badgeMoy(r.moyenne, dix) + "</td><td class='c'>" +
                 (r.rang == null ? "—" : r.rang + (r.rang === 1 ? "er" : "e")) + "</td><td class='r'><a class='btn blue small' style='text-decoration:none;display:inline-block' href='#/releve?e=" +
-                r.eleveId + suite + "'>📄 Voir / imprimer</a></td></tr>";
-        }).join("") : '<tr><td colspan="5" class="vide">Aucun élève dans cette classe pour cette période.</td></tr>';
+                r.eleveId + suite + "'>📄 Voir / imprimer</a></td><td>" + (r.absences === undefined ? "—" :
+                '<form data-act="setAbsence" class="inline"><input type="hidden" name="eleve" value="' + esc(r.eleveId) + '"><input type="hidden" name="sessionId" value="' + esc(d.sessionId) + '">' +
+                'Abs. <input type="number" name="absences" min="0" max="999" step="1" style="width:65px" value="' + esc(r.absences) + '"> Ret. <input type="number" name="retards" min="0" max="999" step="1" style="width:65px" value="' + esc(r.retards) + '"> ' +
+                '<button class="btn green small" type="submit">OK</button></form>') + "</td></tr>";
+        }).join("") : '<tr><td colspan="6" class="vide">Aucun élève dans cette classe pour cette période.</td></tr>';
         liste = '<div class="card no-print"><div class="row between" style="margin-bottom:14px"><h2 style="border:0;padding:0;margin:0">🏫 ' + esc(d.classeNom) + " — " + esc(d.sessionNom) + "</h2>" +
             (d.releves.length ? '<button type="button" class="btn red" data-click="printReleve">🖨️ Imprimer tous les relevés (' + d.releves.length + ")</button>" : "") + "</div>" +
-            '<div class="table-wrap"><table><thead><tr><th class="c">N°</th><th>Élève</th><th class="c">Moyenne</th><th class="c">Rang</th><th class="r">Relevé</th></tr></thead><tbody>' + lignes + "</tbody></table></div></div>";
+            '<div class="table-wrap"><table><thead><tr><th class="c">N°</th><th>Élève</th><th class="c">Moyenne</th><th class="c">Rang</th><th class="r">Relevé</th><th>Absences / retards</th></tr></thead><tbody>' + lignes + "</tbody></table></div></div>";
         impression = d.releves.map(function (r) { return '<div class="print-only print-bloc">' + htmlReleve(r, dix) + "</div>"; }).join("");
     }
     return filtre + liste + impression;
