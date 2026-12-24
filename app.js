@@ -374,7 +374,7 @@ function htmlReleve(r, dix) {
         "<div><span>Rang</span><b>" + esc(rang) + "</b></div>" +
         "<div><span>Moyenne de la classe</span><b>" + (r.moyClasse == null ? "—" : esc(fnum(bareme(r.moyClasse, dix))) + sur) + "</b></div>" +
         "<div><span>Appréciation</span><b>" + esc(r.appreciation || "—") + "</b></div></div>" +
-        (r.absences === undefined ? "" : '<p class="releve-note">Absences : <b>' + esc(r.absences) + "</b> — Retards : <b>" + esc(r.retards) + "</b></p>") + alerte +
+        (r.absences === undefined ? "" : '<p class="releve-note">Absences : <b>' + esc(r.absences) + "</b> — Retards : <b>" + esc(r.retards) + "</b></p>") + (r.diplome ? '<p class="releve-note"><b>Admis(e) au ' + esc(r.diplome) + "</b></p>" : "") + alerte +
         '<div class="releve-pied"><span>Édité le ' + esc(r.edite) + '</span><span>Le Directeur</span><span>Les parents</span></div></div>';
 }
 
@@ -875,7 +875,7 @@ async function pageAnnuel(q) {
     const val = function (m) { return m == null ? "—" : fnum(bareme(m, dix)); };
     const titres = ["Rang", "Élève"].concat(base.sessions.map(function (x) { return x.nom; }), ["Annuelle /" + sur, "Résultat"]);
     const lignes = liste.map(function (e) {
-        return [e.rang == null ? "—" : e.rang, e.nom].concat(e.moys.map(val), [val(e.an), e.an == null ? "—" : e.an >= 10 ? "Admis(e)" : "Non admis(e)"]);
+        return [e.rang == null ? "—" : e.rang, e.nom].concat(e.moys.map(val), [val(e.an), examenDe(classe.nom) ? "Examen " + examenDe(classe.nom) : e.an == null ? "—" : e.an >= 10 ? "Admis(e)" : "Non admis(e)"]);
     });
     S.annuel = [titres].concat(lignes);
     const tr = function (cellules, t) { return "<tr>" + cellules.map(function (c) { return "<" + t + ">" + esc(c) + "</" + t + ">"; }).join("") + "</tr>"; };
@@ -978,6 +978,7 @@ async function pagePassage(q) {
     const periodes = await Promise.all(anciennes.filter(function (x) { return x.id >= depuis; }).map(function (x) {
         return api("relevesClasse", { sessionId: x.id, classeId: base.classeId });
     }));
+    const examen = examenDe(classe.nom);
     const moys = new Map();
     periodes.forEach(function (p) {
         p.releves.forEach(function (x) {
@@ -989,14 +990,21 @@ async function pagePassage(q) {
     const lignes = base.releves.map(function (x) {
         const n = moys.get(x.eleveId);
         const an = n ? Math.round(n.reduce(function (a, b) { return a + b; }, 0) / n.length * 100) / 100 : null;
-        return "<tr><td><input type=\"checkbox\" name=\"e_" + esc(x.eleveId) + '" value="1"' + (an != null && an >= 10 ? " checked" : "") + "></td><td>" +
+        return "<tr><td><input type=\"checkbox\" name=\"e_" + esc(x.eleveId) + '" value="1"' + (!examen && an != null && an >= 10 ? " checked" : "") + "></td><td>" +
             esc(x.nom + " " + x.prenom) + "</td><td>" + (an == null ? "—" : esc(fnum(bareme(an, dix))) + (dix ? " / 10" : " / 20")) + "</td></tr>";
     }).join("");
     if (!lignes) return html + '<div class="card"><p class="vide">Aucun élève dans cette classe pour la période active.</p></div>';
-    return html + '<div class="card"><form data-act="passerClasse" data-confirm="Faire passer les élèves cochés dans la classe choisie ?">' +
+    return html + '<div class="card">' + (examen ? "<p><b>Cochez les élèves admis au " + examen + " (résultats officiels).</b></p>" : "") +
+        '<form data-act="passerClasse" data-confirm="' + (examen ? "Valider les élèves admis au " + examen + " ?" : "Faire passer les élèves cochés dans la classe choisie ?") + '">' +
         '<input type="hidden" name="source" value="' + esc(base.classeId) + '">' +
-        '<div class="table-wrap"><table><thead><tr><th>Passe</th><th>Élève</th><th>Moyenne annuelle</th></tr></thead><tbody>' + lignes + "</tbody></table></div>" +
-        '<div class="row end"><div><label>Nouvelle classe</label><select name="dest" required><option value="">-- Choisir --</option>' +
-        optionsClasses(base.classes.filter(function (c) { return c.id !== base.classeId; }), null) +
-        '</select></div><button class="btn green" type="submit">Faire passer</button></div></form></div>';
+        '<div class="table-wrap"><table><thead><tr><th>' + (examen ? "Admis au " + examen : "Passe") + '</th><th>Élève</th><th>Moyenne annuelle</th></tr></thead><tbody>' + lignes + "</tbody></table></div>" +
+        '<div class="row end">' + (examen === "BAC" ? "" : '<div><label>Nouvelle classe</label><select name="dest"' + (examen ? "" : " required") + '><option value="">' + (examen ? "Quitte l'école" : "-- Choisir --") + "</option>" +
+        optionsClasses(base.classes.filter(function (c) { return c.id !== base.classeId; }), null) + "</select></div>") +
+        '<button class="btn green" type="submit">' + (examen ? "Admis au " + examen : "Faire passer") + "</button></div></form></div>";
+}
+
+/** Examen national qui termine la classe : BAC (terminales), DEF (9ème) ou aucun. */
+function examenDe(nom) {
+    if (/^\s*(terminale|tsexp|tseco|tss|tll)/i.test(nom)) return "BAC";
+    return /^\s*9/.test(nom) ? "DEF" : "";
 }
