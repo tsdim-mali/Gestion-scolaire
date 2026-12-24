@@ -833,7 +833,7 @@ async function pageAnnuel(q) {
     const base = await api("relevesClasse", { sessionId: null, classeId: q.get("c") });
     let html = '<div class="card no-print"><h2>📊 Moyenne annuelle</h2><form data-nav="an" class="row end"><div><label>Classe</label><select name="c" style="min-width:240px"><option value="">-- Choisir la classe --</option>' +
         optionsClasses(base.classes, base.classeId) + '</select></div><button class="btn primary" type="submit">Afficher</button></form></div>' +
-        '<div class="card no-print"><h2>💾 Sauvegarde</h2><p class="doux">Toutes les notes de toutes les classes et périodes, dans un fichier qui s\'ouvre avec Excel.</p>' +
+        '<div class="card no-print"><h2>💾 Sauvegarde</h2><p class="doux">Toutes les notes de toutes les classes et périodes, dans un fichier Excel avec une feuille par classe.</p>' +
         '<button type="button" class="btn blue" data-click="sauvegarde">Télécharger la sauvegarde</button></div>';
     const adm = await api("adminData", {});
     const choix = function (liste, texte) {
@@ -894,25 +894,59 @@ function telechargerCsv(nom, lignes) {
     URL.revokeObjectURL(a.href);
 }
 
+function chargerExcel() {
+    return new Promise(function (ok, ko) {
+        if (window.XLSX) return ok();
+        const sc = document.createElement("script");
+        sc.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+        sc.onload = ok;
+        sc.onerror = function () { sc.remove(); ko(new Error("vérifiez la connexion Internet")); };
+        document.head.appendChild(sc);
+    });
+}
+
+/** Nom d'onglet accepté par Excel : 31 caractères, sans \ / ? * [ ] : et sans doublon. */
+function nomFeuille(nom, pris) {
+    const net = String(nom).replace(/[\\\/?*\[\]:]/g, "-").slice(0, 31) || "Classe";
+    let n = net;
+    for (let i = 2; pris.indexOf(n.toLowerCase()) >= 0; i++) n = net.slice(0, 27) + " " + i;
+    pris.push(n.toLowerCase());
+    return n;
+}
+
 async function sauvegarder(bouton) {
     bouton.disabled = true;
     bouton.textContent = "Préparation…";
     try {
+        await chargerExcel();
         const base = await api("relevesClasse", { sessionId: null, classeId: null });
-        const lignes = [["Période", "Classe", "Nom", "Prénom", "Naissance", "Matière", "Coef", "Note", "Barème"]];
-        for (const session of base.sessions) {
-            for (const c of base.classes) {
+        const livre = XLSX.utils.book_new(), pris = [];
+        for (const c of base.classes) {
+            bouton.textContent = "Préparation : " + c.nom + "…";
+            const dix = classeSurDix(c), periodes = [], matieres = new Map();
+            for (const session of base.sessions.slice().reverse()) {
                 const d = await api("relevesClasse", { sessionId: session.id, classeId: c.id });
-                const dix = classeSurDix(c);
-                d.releves.forEach(function (x) {
-                    x.lignes.forEach(function (l) {
-                        lignes.push([session.nom, c.nom, x.nom, x.prenom, x.naiss, l.matiere, fcoef(l.coef),
-                            l.note == null ? "" : fnum(bareme(l.note, dix)), dix ? 10 : 20]);
-                    });
-                });
+                periodes.push({ nom: session.nom, releves: d.releves });
+                d.releves.forEach(function (x) { x.lignes.forEach(function (l) { matieres.set(l.matiere, l.coef); }); });
             }
+            const noms = Array.from(matieres.keys()).sort();
+            const nb = function (v) { return v == null ? "" : Number(bareme(v, dix)); };
+            const lignes = [
+                [c.nom + " — notes et moyennes sur /" + (dix ? 10 : 20)],
+                ["Période", "Nom", "Prénom", "Naissance"].concat(noms.map(function (m) { return m + " (coef " + fcoef(matieres.get(m)) + ")"; }), ["Moyenne", "Rang"])
+            ];
+            periodes.forEach(function (p) {
+                p.releves.forEach(function (x) {
+                    const notes = new Map(x.lignes.map(function (l) { return [l.matiere, l.note]; }));
+                    lignes.push([p.nom, x.nom, x.prenom, x.naiss].concat(noms.map(function (m) { return nb(notes.get(m)); }), [nb(x.moyenne), x.rang == null ? "" : x.rang]));
+                });
+            });
+            if (lignes.length === 2) lignes.push(["Aucun élève dans cette classe."]);
+            const feuille = XLSX.utils.aoa_to_sheet(lignes);
+            feuille["!cols"] = lignes[1].map(function (t, i) { return { wch: i < 3 ? 20 : Math.max(12, t.length + 2) }; });
+            XLSX.utils.book_append_sheet(livre, feuille, nomFeuille(c.nom, pris));
         }
-        telechargerCsv("sauvegarde_notes", lignes);
+        XLSX.writeFile(livre, "sauvegarde_notes_" + new Date().toISOString().slice(0, 10) + ".xlsx");
         bouton.textContent = "Sauvegarde téléchargée";
     } catch (e) {
         bouton.textContent = "Échec : " + e.message;
