@@ -835,6 +835,14 @@ async function pageAnnuel(q) {
         optionsClasses(base.classes, base.classeId) + '</select></div><button class="btn primary" type="submit">Afficher</button></form></div>' +
         '<div class="card no-print"><h2>💾 Sauvegarde</h2><p class="doux">Toutes les notes de toutes les classes et périodes, dans un fichier qui s\'ouvre avec Excel.</p>' +
         '<button type="button" class="btn blue" data-click="sauvegarde">Télécharger la sauvegarde</button></div>';
+    const adm = await api("adminData", {});
+    const choix = function (liste, texte) {
+        return liste.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(texte(x)) + "</option>"; }).join("");
+    };
+    html += '<div class="card no-print"><h2>👨‍🏫 Affecter un enseignant à une matière</h2><form data-act="setProfCours" class="row end">' +
+        '<div><label>Matière</label><select name="id">' + choix(adm.cours, function (c) { return c.classe + " — " + c.matiere + " (" + c.prof + ")"; }) + '</select></div>' +
+        '<div><label>Enseignant</label><select name="ens">' + choix(adm.enseignants, function (e) { return e.prenom + " " + e.nom; }) + '</select></div>' +
+        '<button class="btn green" type="submit">Affecter</button></form></div>';
     S.annuel = null;
     if (!q.get("c")) return html;
 
