@@ -87,6 +87,7 @@ async function render() {
         else if (r.path === "/classes" && adm) html = await pageClasses();
         else if (r.path === "/eleves" && adm) html = await pageEleves();
         else if (r.path === "/releves" && adm) html = await pageReleves(r.q);
+        else if (r.path === "/passage" && adm) html = await pagePassage(r.q);
         else if (r.path === "/annuel" && adm) html = await pageAnnuel(r.q);
         else if (r.path === "/releve" && adm) html = await pageReleve(r.q);
         else if (r.path === "/paiements" && adm) html = await pagePaiements(r.q);
@@ -156,6 +157,7 @@ function layout(contenu) {
             liens.push('<a href="#/paiements">💰 Paiements</a>');
         }
         if (estAdmin()) liens.push('<a href="#/annuel">📊 Annuel &amp; Export</a>');
+        if (estAdmin()) liens.push('<a href="#/passage">🎓 Passage</a>');
         if (role === "SUPER_ADMIN") liens.push('<a href="#/admins">🛡️ Administrateurs</a>');
         nav = '<nav class="nav"><div class="nav-in">' + marque + '<div class="nav-links">' + liens.join("") +
             '<a class="user" href="#/compte">' + esc(S.user.username) + "</a>" +
@@ -670,6 +672,9 @@ ROOT.addEventListener("submit", async function (ev) {
         } else if (f.dataset.nav === "paie") {
             const cible = "#/paiements?m=" + encodeURIComponent(v.get("m") || "") + "&c=" + encodeURIComponent(v.get("c") || "") + "&f=" + encodeURIComponent(v.get("f") || "");
             if (location.hash === cible) render(); else location.hash = cible;   // même adresse : pas d'événement hashchange
+        } else if (f.dataset.nav === "pa") {
+            const cible = "#/passage?c=" + encodeURIComponent(v.get("c") || "") + "&d=" + encodeURIComponent(v.get("d") || "");
+            if (location.hash === cible) render(); else location.hash = cible;
         } else if (f.dataset.nav === "an") {
             const cible = "#/annuel?c=" + encodeURIComponent(v.get("c") || "");
             if (location.hash === cible) render(); else location.hash = cible;
@@ -952,4 +957,46 @@ async function sauvegarder(bouton) {
         bouton.textContent = "Échec : " + e.message;
     }
     bouton.disabled = false;
+}
+
+// ---------------------------------------------------------------------
+// Passage en classe supérieure
+// ---------------------------------------------------------------------
+async function pagePassage(q) {
+    const base = await api("relevesClasse", { sessionId: null, classeId: q.get("c") });
+    const anciennes = base.sessions.filter(function (x) { return x.id !== base.sessionId; }).sort(function (a, b) { return a.id - b.id; });
+    const depuis = Number(q.get("d")) || (anciennes.length ? anciennes[0].id : 0);
+    let html = '<div class="card"><h2>🎓 Passage en classe supérieure</h2><p class="doux">1. Créez d\'abord la première période de la nouvelle année. 2. Commencez par les classes les plus élevées.</p>' +
+        '<form data-nav="pa" class="row end"><div><label>Classe actuelle</label><select name="c">' + optionsClasses(base.classes, base.classeId) + '</select></div>' +
+        '<div><label>Année terminée : depuis la période</label><select name="d">' + anciennes.map(function (x) {
+            return '<option value="' + x.id + '"' + (x.id === depuis ? " selected" : "") + ">" + esc(x.nom) + "</option>";
+        }).join("") + '</select></div><button class="btn primary" type="submit">Afficher</button></form></div>';
+    if (!q.get("c")) return html;
+
+    const classe = base.classes.find(function (c) { return String(c.id) === String(base.classeId); });
+    const dix = classeSurDix(classe);
+    const periodes = await Promise.all(anciennes.filter(function (x) { return x.id >= depuis; }).map(function (x) {
+        return api("relevesClasse", { sessionId: x.id, classeId: base.classeId });
+    }));
+    const moys = new Map();
+    periodes.forEach(function (p) {
+        p.releves.forEach(function (x) {
+            if (x.moyenne == null) return;
+            if (!moys.has(x.eleveId)) moys.set(x.eleveId, []);
+            moys.get(x.eleveId).push(Number(x.moyenne));
+        });
+    });
+    const lignes = base.releves.map(function (x) {
+        const n = moys.get(x.eleveId);
+        const an = n ? Math.round(n.reduce(function (a, b) { return a + b; }, 0) / n.length * 100) / 100 : null;
+        return "<tr><td><input type=\"checkbox\" name=\"e_" + esc(x.eleveId) + '" value="1"' + (an != null && an >= 10 ? " checked" : "") + "></td><td>" +
+            esc(x.nom + " " + x.prenom) + "</td><td>" + (an == null ? "—" : esc(fnum(bareme(an, dix))) + (dix ? " / 10" : " / 20")) + "</td></tr>";
+    }).join("");
+    if (!lignes) return html + '<div class="card"><p class="vide">Aucun élève dans cette classe pour la période active.</p></div>';
+    return html + '<div class="card"><form data-act="passerClasse" data-confirm="Faire passer les élèves cochés dans la classe choisie ?">' +
+        '<input type="hidden" name="source" value="' + esc(base.classeId) + '">' +
+        '<div class="table-wrap"><table><thead><tr><th>Passe</th><th>Élève</th><th>Moyenne annuelle</th></tr></thead><tbody>' + lignes + "</tbody></table></div>" +
+        '<div class="row end"><div><label>Nouvelle classe</label><select name="dest" required><option value="">-- Choisir --</option>' +
+        optionsClasses(base.classes.filter(function (c) { return c.id !== base.classeId; }), null) +
+        '</select></div><button class="btn green" type="submit">Faire passer</button></div></form></div>';
 }
